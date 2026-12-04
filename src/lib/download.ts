@@ -31,13 +31,27 @@ export function canShareFiles(): boolean {
   }
 }
 
-export async function shareText(filename: string, text: string, mime: string): Promise<'shared' | 'cancelled'> {
+export const SHARE_FALLBACK_EVENT = 'awm-share-fallback';
+
+/**
+ * Share a file via the system share sheet. Browsers restrict which file types may be shared
+ * (Chrome/Edge on Android refuse .json, and sometimes .html, with "Permission denied"), so on any
+ * refusal the file is saved as a normal download instead and an event is raised for a notice.
+ */
+export async function shareText(filename: string, text: string, mime: string): Promise<'shared' | 'cancelled' | 'downloaded'> {
   const file = new File([text], filename, { type: mime });
+  const fallback = (reason: string) => {
+    downloadText(filename, text, mime);
+    window.dispatchEvent(new CustomEvent(SHARE_FALLBACK_EVENT, { detail: { filename, reason } }));
+    return 'downloaded' as const;
+  };
   try {
+    if (typeof navigator.share !== 'function') return fallback('unsupported');
+    if (typeof navigator.canShare === 'function' && !navigator.canShare({ files: [file] })) return fallback('type-not-allowed');
     await navigator.share({ files: [file], title: filename });
     return 'shared';
   } catch (e) {
     if ((e as Error).name === 'AbortError') return 'cancelled';
-    throw e;
+    return fallback((e as Error).name || 'error');
   }
 }

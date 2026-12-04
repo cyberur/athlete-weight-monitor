@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { friendlyError, loadSnapshot, openDatabase, requestPersistentStorage, type DB, type Snapshot } from './db/db';
 import { todayLocal } from './lib/dates';
+import { SHARE_FALLBACK_EVENT } from './lib/download';
 
 export interface Toast {
   id: number;
@@ -60,11 +61,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toast = useCallback(
     (kind: Toast['kind'], text: string) => {
       const id = ++tid.current;
-      setToasts((t) => [...t.filter((x) => x.kind === 'error').slice(-1), { id, kind, text }]);
-      if (kind !== 'error') setTimeout(() => dismiss(id), 2600);
+      setToasts((t) => [...t.filter((x) => x.kind === 'error' && x.text !== text).slice(-1), { id, kind, text }]);
+      if (kind !== 'error') setTimeout(() => dismiss(id), kind === 'info' ? 5000 : 2600);
     },
     [dismiss],
   );
+
+  useEffect(() => {
+    const on = (e: Event) =>
+      toast('info', `This browser doesn't allow sharing ${(e as CustomEvent).detail.filename.split('.').pop()?.toUpperCase()} files — saved to Downloads instead`);
+    window.addEventListener(SHARE_FALLBACK_EVENT, on);
+    return () => window.removeEventListener(SHARE_FALLBACK_EVENT, on);
+  }, [toast]);
 
   const refresh = useCallback(async () => {
     const s = await loadSnapshot(db as DB);

@@ -92,7 +92,7 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 }
 
 /** Pick a local file and return its text. */
-export function pickFile(accept = '.json,application/json'): Promise<{ name: string; text: string } | null> {
+export function pickFile(accept = '.json,application/json,text/plain,application/octet-stream,*/*'): Promise<{ name: string; text: string } | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
