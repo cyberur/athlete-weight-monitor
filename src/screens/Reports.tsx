@@ -16,36 +16,114 @@ import { addDays, isIsoDate } from '../lib/dates';
 import { fullName, sortName } from '../lib/calc';
 import { fmtKg } from '../lib/weight';
 import { canShareFiles, downloadText, safeName, shareText, stamp } from '../lib/download';
+import { LATEST_CSS, buildLatest, latestCsv, latestHtml, latestStandaloneHtml, latestText, type LatestOptions } from '../lib/latest';
 import { ATTENDANCE_CSS, attendanceHtml, attendanceStandaloneHtml, attendanceText, buildAttendance, type AttendanceOptions } from '../lib/attendance';
 
 // keep the last settings while the app is open
 let lastOptions: ReportOptions | null = null;
-let lastType: 'weight' | 'attendance' = 'weight';
+type RType = 'weight' | 'attendance' | 'latest';
+let lastType: RType = 'weight';
+let lastLatest: Omit<LatestOptions, 'asOf'> = { groupByDivision: true, showHealth: true, showNotes: true, includeRemoved: false };
 let lastAtt: AttendanceOptions = { showAbsent: false, showClass: true };
 
 export function ReportsScreen() {
   const route = useRoute();
   const qType = route.query.get('type');
-  const [type, setType] = useState<'weight' | 'attendance'>(qType === 'attendance' ? 'attendance' : lastType);
+  const [type, setType] = useState<RType>(qType === 'attendance' || qType === 'latest' || qType === 'weight' ? qType : lastType);
   useEffect(() => {
-    if (qType === 'attendance' || qType === 'weight') setType(qType);
+    if (qType === 'attendance' || qType === 'weight' || qType === 'latest') setType(qType);
   }, [qType]);
   useEffect(() => {
     lastType = type;
   }, [type]);
   return (
     <div className="reports">
-      <style>{REPORT_CSS + ATTENDANCE_CSS}</style>
+      <style>{REPORT_CSS + ATTENDANCE_CSS + LATEST_CSS}</style>
       <div className="seg report-type" role="radiogroup" data-testid="rtype">
         <button role="radio" aria-checked={type === 'weight'} className={type === 'weight' ? 'on' : ''} onClick={() => setType('weight')} data-testid="rtype-weight">
           Weight report
+        </button>
+        <button role="radio" aria-checked={type === 'latest'} className={type === 'latest' ? 'on' : ''} onClick={() => setType('latest')} data-testid="rtype-latest">
+          Latest status
         </button>
         <button role="radio" aria-checked={type === 'attendance'} className={type === 'attendance' ? 'on' : ''} onClick={() => setType('attendance')} data-testid="rtype-attendance">
           Attendance
         </button>
       </div>
-      {type === 'weight' ? <WeightReport /> : <AttendanceReport />}
+      {type === 'weight' ? <WeightReport /> : type === 'latest' ? <LatestReport /> : <AttendanceReport />}
     </div>
+  );
+}
+
+function LatestReport() {
+  const { snap, today, toast } = useApp();
+  const camp = snap.camp!;
+  const [asOf, setAsOf] = useState(today);
+  const [o, setO] = useState(lastLatest);
+  useEffect(() => {
+    lastLatest = o;
+  }, [o]);
+  const opts: LatestOptions = { ...o, asOf };
+  const r = useMemo(() => buildLatest(camp, snap.athletes, snap.weighIns, snap.reasons, opts), [camp, snap.athletes, snap.weighIns, snap.reasons, asOf, o]); // eslint-disable-line react-hooks/exhaustive-deps
+  const html = useMemo(() => latestHtml(r), [r]);
+  const base = `latest_${safeName(camp.name)}_${asOf}`;
+  const share = canShareFiles();
+  const Chip = ({ k, label }: { k: keyof typeof o; label: string }) => (
+    <button className={`chip ${o[k] ? 'chip-on' : ''}`} aria-pressed={o[k]} onClick={() => setO({ ...o, [k]: !o[k] })} data-testid={`lat-${k}`}>
+      {o[k] ? '✓ ' : ''}
+      {label}
+    </button>
+  );
+  const safe = (f: () => Promise<unknown> | void) => Promise.resolve().then(f).catch((e) => (e as Error).name !== 'AbortError' && toast('error', String((e as Error).message ?? e)));
+  return (
+    <>
+      <section className="card report-settings">
+        <h1>Latest status — all athletes</h1>
+        <div className="rs-row">
+          <div className="rs-label">As of</div>
+          <div className="rs-body">
+            <div className="rs-dates">
+              <input type="date" value={asOf} max={today} onChange={(e) => e.target.value && setAsOf(e.target.value)} aria-label="As of date" data-testid="lat-date" />
+              <button className="chip" onClick={() => setAsOf(today)}>Today</button>
+            </div>
+            <p className="small muted">Each athlete's most recent weigh-in on or before this date, with its actual date shown.</p>
+          </div>
+        </div>
+        <div className="rs-row">
+          <div className="rs-label">Show</div>
+          <div className="rs-body">
+            <div className="chips">
+              <Chip k="groupByDivision" label="Group Youth / Junior / Senior" />
+              <Chip k="showHealth" label="Health status" />
+              <Chip k="showNotes" label="Notes" />
+              {snap.athletes.some((a) => !a.active) && <Chip k="includeRemoved" label="Removed athletes" />}
+            </div>
+          </div>
+        </div>
+        <div className="row-gap report-actions">
+          <button
+            className="btn btn-primary"
+            onClick={() => safe(async () => (await navigator.clipboard.writeText(latestText(r)), toast('ok', 'Copied — paste into WhatsApp')))}
+            data-testid="lat-copy"
+          >
+            Copy text (WhatsApp)
+          </button>
+          <button className="btn" onClick={() => window.print()}>Print / PDF</button>
+          {share && <button className="btn" onClick={() => safe(() => shareText(`${base}.html`, latestStandaloneHtml(r, REPORT_CSS + ATTENDANCE_CSS), 'text/html'))}>Share file…</button>}
+          <button className="btn" onClick={() => (downloadText(`${base}.html`, latestStandaloneHtml(r, REPORT_CSS + ATTENDANCE_CSS), 'text/html'), toast('ok', 'Report downloaded'))} data-testid="lat-html">
+            Download HTML
+          </button>
+          <button className="btn" onClick={() => (downloadText(`${base}.csv`, latestCsv(r), 'text/csv;charset=utf-8'), toast('ok', 'CSV downloaded'))} data-testid="lat-csv">
+            Download CSV
+          </button>
+        </div>
+        <p className="small muted">
+          {r.total} athletes · weighed on this date: {r.weighedOnDate}
+          {(o.showHealth || o.showNotes) && ' · contains health information'}
+        </p>
+      </section>
+      <div className="card rdoc report-doc" data-testid="lat-doc" dangerouslySetInnerHTML={{ __html: html }} />
+    </>
   );
 }
 

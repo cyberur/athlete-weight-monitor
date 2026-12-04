@@ -433,3 +433,5 @@ label.disabled { opacity: .5; }
 .tag-noatt { background: #efe6fa; color: #6b2fb3; }
 .att-check { align-items: flex-start; font-weight: 600; color: var(--ink); }
 .att-check input { margin-top: 2px; }
+
+@media (max-width: 480px) { .report-type button { padding: 0 10px; font-size: .88rem; } }

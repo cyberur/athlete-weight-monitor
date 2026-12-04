@@ -133,6 +133,15 @@ Re-importing the same file creates nothing new. Updates never touch weigh-in his
 - When Health status or Notes are on, the report is marked confidential. Turn both off before sharing a report outside the medical team.
 - Report settings are kept while the app stays open.
 
+### Latest status report
+
+Reports → **Latest status**:
+- Every athlete with their **most recent weigh-in on or before an as-of date** (default today).
+- Each row shows the actual date of that weigh-in ("today", "2 days ago"), weight, change vs the weigh-in before it, class, category Δ, status, and optionally health and notes.
+- Athletes with no weigh-ins are listed as **NO DATA**.
+- Grouped Youth / Junior / Senior (optional), with counts per status.
+- Output: Copy text (WhatsApp), Print / PDF, HTML file, CSV.
+
 ### Attendance report
 
 Reports → **Attendance** (or **Attendance** on the Team screen):

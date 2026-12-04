@@ -400,6 +400,37 @@ def main():
             page.get_by_test_id('rtype-weight').click()
         satt()
 
+        @step('Latest status report: all athletes with latest data, real dates, no-data rows, toggles, text')
+        def slat():
+            page.get_by_test_id('tab-reports').click()
+            page.get_by_test_id('rtype-latest').click()
+            doc = page.get_by_test_id('lat-doc')
+            expect(doc).to_contain_text('LATEST STATUS')
+            expect(doc).to_contain_text('latest weigh-in as of')
+            expect(doc.locator('.rcounts')).to_contain_text('RED 3')
+            expect(doc.locator('h2')).to_have_text(['Youth (3)', 'Junior (3)', 'Senior (4)'])
+            expect(doc).to_contain_text('no weigh-ins yet')
+            expect(doc).to_contain_text('Dehydration')
+            page.get_by_test_id('lat-showHealth').click(); page.get_by_test_id('lat-showNotes').click()
+            expect(doc).not_to_contain_text('Dehydration'); expect(doc).not_to_contain_text('Felt dizzy')
+            page.get_by_test_id('lat-showHealth').click(); page.get_by_test_id('lat-showNotes').click()
+            page.get_by_test_id('lat-date').fill(YDAY)
+            expect(doc.locator('tr', has_text='Marco Silva')).to_contain_text('2 days ago')
+            expect(doc.locator('tr', has_text='Marco Silva')).to_contain_text('80.0')
+            page.get_by_test_id('lat-date').fill(TODAY.isoformat())
+            page.screenshot(path=f'{SHOTS}/ipad-landscape-latest.png', full_page=True)
+            page.get_by_test_id('lat-copy').click()
+            txt = page.evaluate('navigator.clipboard.readText()')
+            assert txt.startswith('*Latest weights* as of ' + TODAY.strftime('%d/%m/%y')), txt[:80]
+            assert '3. Senior / Alex Morgan / 70.3 → 71.2 kg (+0.9) RED' in txt, txt
+            with page.expect_download() as dl:
+                page.get_by_test_id('lat-csv').click()
+            p = os.path.join(OUT, 'latest.csv'); dl.value.save_as(p)
+            rows = open(p, encoding='utf-8-sig', newline='').read().strip().split('\r\n')
+            assert len(rows) == 11, len(rows)
+            page.get_by_test_id('rtype-weight').click()
+        slat()
+
         @step('CSV export works offline (dot decimals, ISO dates)')
         def scsv():
             page.get_by_test_id('tab-settings').click()
