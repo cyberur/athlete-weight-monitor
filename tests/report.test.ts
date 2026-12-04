@@ -38,7 +38,7 @@ describe('reports', () => {
   it('single day, all active athletes: counts + missing', () => {
     const r = buildReport(camp, athletes, records, reasons, opts({}));
     expect(r.days).toEqual(['2026-11-13']);
-    expect(r.athletes.map((a) => a.id)).toEqual(['s1', 's2', 'y1']); // sorted by first name, removed excluded
+    expect(r.athletes.map((a) => a.id)).toEqual(['y1', 's2', 's1']); // default: Youth first, then Senior by class (56.7, 65.8); removed excluded
     expect(r.dayCounts['2026-11-13']).toEqual({ RED: 0, YELLOW: 1, GREEN: 1, MISSING: 1 });
     const s1 = r.cells.find((c) => c.athlete.id === 's1')!;
     expect(s1.e?.daily).toMatchObject({ deltaKg: -0.9, days: 1 }); // previous before range is used
@@ -53,7 +53,7 @@ describe('reports', () => {
   });
 
   it('group scopes: division, class, include removed', () => {
-    expect(buildReport(camp, athletes, records, reasons, opts({ scope: 'division', division: 'Senior' })).athletes.map((a) => a.id)).toEqual(['s1', 's2']);
+    expect(buildReport(camp, athletes, records, reasons, opts({ scope: 'division', division: 'Senior', sortBy: 'name' })).athletes.map((a) => a.id)).toEqual(['s1', 's2']);
     expect(buildReport(camp, athletes, records, reasons, opts({ scope: 'division', division: 'Senior', includeRemoved: true })).athletes).toHaveLength(3);
     expect(buildReport(camp, athletes, records, reasons, opts({ scope: 'class', classKg: 70.3 })).athletes.map((a) => a.id)).toEqual(['y1']);
   });
@@ -74,8 +74,25 @@ describe('reports', () => {
     expect(on).toContain('no weigh-in');
   });
 
+  it('sort options: name, status (RED first), category delta (highest first), division with group rows', () => {
+    const one = (sortBy: ReportOptions['sortBy']) => buildReport(camp, athletes, records, reasons, opts({ sortBy }));
+    // on 2026-11-13: s1 67.0 (+1.2 YELLOW), s2 57.2 (+0.5 GREEN), y1 no record
+    expect(one('name').athletes.map((a) => a.id)).toEqual(['s1', 's2', 'y1']);
+    expect(one('status').athletes.map((a) => a.id)).toEqual(['s1', 's2', 'y1']);
+    expect(one('catDelta').athletes.map((a) => a.id)).toEqual(['s1', 's2', 'y1']);
+    // range: y1 last record +2.7 RED → first by status and by delta
+    const range = (sortBy: ReportOptions['sortBy']) =>
+      buildReport(camp, athletes, records, reasons, opts({ from: '2026-11-10', to: '2026-11-13', sortBy })).athletes.map((a) => a.id);
+    expect(range('status')).toEqual(['y1', 's1', 's2']);
+    expect(range('catDelta')).toEqual(['y1', 's1', 's2']);
+    const html = reportBodyHtml(one('division'));
+    expect(html).toContain('<tr class="rgrp"><td colspan=');
+    expect(html.indexOf('Youth')).toBeLessThan(html.indexOf('>Senior <'));
+    expect(reportBodyHtml(one('name'))).not.toContain('class="rgrp"');
+  });
+
   it('CSV columns follow the toggles', () => {
-    const r = buildReport(camp, athletes, records, reasons, opts({ from: '2026-11-12', to: '2026-11-13', showNotes: false, showHealth: false, showMissing: false }));
+    const r = buildReport(camp, athletes, records, reasons, opts({ from: '2026-11-12', to: '2026-11-13', showNotes: false, showHealth: false, showMissing: false, sortBy: 'name' }));
     const lines = reportCsv(r).replace('﻿', '').trim().split('\r\n');
     expect(lines[0]).toBe('date,athlete_id,first_name,last_name,age_division,weight_class_kg,weight_kg,previous_date,days_since_previous,daily_delta_kg,category_delta_kg,status');
     expect(lines).toHaveLength(1 + 4); // s1×2, y1×1, s2×1 — missing rows omitted

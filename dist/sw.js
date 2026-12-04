@@ -1,10 +1,10 @@
 /* Athlete Weight Monitor service worker — generated at build time. */
-const VERSION = '39a46377aab5';
+const VERSION = '889feab9437c';
 const CACHE = `awm-${VERSION}`;
 const PRECACHE = [
   "./",
-  "assets/index-BhLzfb0T.js",
   "assets/index-BiKhNXjE.css",
+  "assets/index-CdNGTtbs.js",
   "icons/apple-touch-icon.png",
   "icons/icon-192.png",
   "icons/icon-512.png",

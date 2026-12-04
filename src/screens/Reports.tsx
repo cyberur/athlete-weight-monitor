@@ -17,13 +17,14 @@ import { fullName, sortName } from '../lib/calc';
 import { fmtKg } from '../lib/weight';
 import { canShareFiles, downloadText, safeName, shareText, stamp } from '../lib/download';
 import { LATEST_CSS, buildLatest, latestCsv, latestHtml, latestStandaloneHtml, latestText, type LatestOptions } from '../lib/latest';
+import { SORT_LABELS, type SortBy } from '../lib/sorting';
 import { ATTENDANCE_CSS, attendanceHtml, attendanceStandaloneHtml, attendanceText, buildAttendance, type AttendanceOptions } from '../lib/attendance';
 
 // keep the last settings while the app is open
 let lastOptions: ReportOptions | null = null;
 type RType = 'weight' | 'attendance' | 'latest';
 let lastType: RType = 'weight';
-let lastLatest: Omit<LatestOptions, 'asOf'> = { groupByDivision: true, showHealth: true, showNotes: true, includeRemoved: false };
+let lastLatest: Omit<LatestOptions, 'asOf'> = { groupByDivision: true, showHealth: true, showNotes: true, includeRemoved: false, sortBy: 'division' };
 let lastAtt: AttendanceOptions = { showAbsent: false, showClass: true };
 
 export function ReportsScreen() {
@@ -68,7 +69,7 @@ function LatestReport() {
   const html = useMemo(() => latestHtml(r), [r]);
   const base = `latest_${safeName(camp.name)}_${asOf}`;
   const share = canShareFiles();
-  const Chip = ({ k, label }: { k: keyof typeof o; label: string }) => (
+  const Chip = ({ k, label }: { k: 'groupByDivision' | 'showHealth' | 'showNotes' | 'includeRemoved'; label: string }) => (
     <button className={`chip ${o[k] ? 'chip-on' : ''}`} aria-pressed={o[k]} onClick={() => setO({ ...o, [k]: !o[k] })} data-testid={`lat-${k}`}>
       {o[k] ? '✓ ' : ''}
       {label}
@@ -98,6 +99,18 @@ function LatestReport() {
               <Chip k="showNotes" label="Notes" />
               {snap.athletes.some((a) => !a.active) && <Chip k="includeRemoved" label="Removed athletes" />}
             </div>
+          </div>
+        </div>
+        <div className="rs-row">
+          <div className="rs-label">Sort</div>
+          <div className="rs-body">
+            <select value={o.sortBy ?? 'division'} onChange={(e) => setO({ ...o, sortBy: e.target.value as SortBy })} aria-label="Sort" data-testid="lat-sort">
+              {SORT_LABELS.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
         <div className="row-gap report-actions">
@@ -440,6 +453,25 @@ function WeightReport() {
           </div>
         </div>
 
+        <div className="rs-row">
+          <div className="rs-label">Sort</div>
+          <div className="rs-body">
+            <select value={o.sortBy ?? 'division'} onChange={(e) => set({ sortBy: e.target.value as SortBy })} aria-label="Sort" data-testid="r-sort">
+              {SORT_LABELS.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+            <p className="small muted">
+              {(o.sortBy ?? 'division') === 'division'
+                ? 'Grouped Youth (D → A) / Junior / Senior, then by weight class and name.'
+                : (o.sortBy === 'status' || o.sortBy === 'catDelta') && !single
+                  ? 'Day tables are sorted by that day; summary and athlete sections by the last weigh-in in the period.'
+                  : ''}
+            </p>
+          </div>
+        </div>
         {err && <p className="error-text" data-testid="report-error">{err}</p>}
         <div className="row-gap report-actions">
           <button className="btn btn-primary" disabled={!report} onClick={() => window.print()} data-testid="r-print">

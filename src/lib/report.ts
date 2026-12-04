@@ -7,6 +7,8 @@ import { evaluateRecord, fullName, groupByAthlete, sortName, type EvaluatedRecor
 import { addDays, daysBetween, fmtDate, isIsoDate } from './dates';
 import { csvSigned, deltaKg, fmtKg, fmtSigned, describeRules, type StatusOrMissing } from './weight';
 import { csvCell } from './csv';
+import { compareBy, type SortBy, type SortItem } from './sorting';
+import { groupOf } from './attendance';
 
 export const MAX_REPORT_DAYS = 366;
 
@@ -29,6 +31,8 @@ export interface ReportOptions {
   showNotes: boolean;
   showMissing: boolean;
   showSummary: boolean;
+  /** Row order. Optional so settings saved before this option existed still work. */
+  sortBy?: SortBy;
 }
 
 export const defaultReportOptions = (today: string): ReportOptions => ({
@@ -45,6 +49,7 @@ export const defaultReportOptions = (today: string): ReportOptions => ({
   showNotes: true,
   showMissing: true,
   showSummary: true,
+  sortBy: 'division',
 });
 
 export interface ReportCell {
@@ -160,7 +165,18 @@ export function buildReport(
       reasons: [...rs],
     });
   }
-  return { options: o, camp, days, athletes, cells, summaries, dayCounts, reasonLabel, generatedAt: now.toISOString() };
+  // order athletes (and everything keyed by athlete) by the chosen sort; status sorts use the last record in the period
+  const cmp = compareBy(o.sortBy ?? 'division');
+  const item = (sm: AthleteSummary): SortItem => ({
+    athlete: sm.athlete,
+    status: sm.lastEval?.status,
+    catDelta: sm.lastEval?.categoryDeltaKg ?? null,
+  });
+  summaries.sort((x, y) => cmp(item(x), item(y)));
+  const order = new Map(summaries.map((sm, i) => [sm.athlete.id, i]));
+  const sortedAthletes = [...athletes].sort((x, y) => (order.get(x.id) ?? 0) - (order.get(y.id) ?? 0));
+  cells.sort((x, y) => (order.get(x.athlete.id) ?? 0) - (order.get(y.athlete.id) ?? 0) || (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  return { options: o, camp, days, athletes: sortedAthletes, cells, summaries, dayCounts, reasonLabel, generatedAt: now.toISOString() };
 }
 
 /* ------------------------------------------------------------------ */
@@ -265,6 +281,10 @@ export function reportBodyHtml(r: Report): string {
     return `<tr>${c.join('')}</tr>`;
   };
   const keep = (c: ReportCell) => !!c.e || o.showMissing;
+  const byDivision = (o.sortBy ?? 'division') === 'division';
+  const nCols = 2 + (o.showDaily ? 1 : 0) + (o.showCategory ? 2 : 0) + (o.showStatus ? 1 : 0) + (o.showHealth ? 1 : 0) + (o.showNotes ? 1 : 0);
+  const groupRow = (g: string, n: number, cols: number) => `<tr class="rgrp"><td colspan="${cols}">${esc(g)} <span class="rmuted">(${n})</span></td></tr>`;
+  const countIn = <T,>(list: T[], g: string, f: (x: T) => string) => list.filter((x) => groupOf(f(x)) === g).length;
 
   if (o.showSummary && !single) {
     h.push('<h2>Summary</h2><table class="rt"><thead><tr><th>Athlete</th><th>Div.</th><th class="n">Class</th><th class="n">Records</th>');
@@ -274,8 +294,14 @@ export function reportBodyHtml(r: Report): string {
     if (o.showStatus) h.push('<th>Last status</th>');
     if (o.showHealth) h.push('<th>Unhealthy days</th>');
     h.push('</tr></thead><tbody>');
+    const sCols = 9 + (o.showMissing ? 1 : 0) + (o.showCategory ? 1 : 0) + (o.showStatus ? 1 : 0) + (o.showHealth ? 1 : 0);
+    let lastG = '';
     for (const s of r.summaries) {
       const a = s.athlete;
+      if (byDivision && groupOf(a.ageDivision) !== lastG) {
+        lastG = groupOf(a.ageDivision);
+        h.push(groupRow(lastG, countIn(r.summaries, lastG, (x) => x.athlete.ageDivision), sCols));
+      }
       h.push(`<tr><td class="b">${esc(fullName(a))}</td><td>${esc(a.ageDivision)}</td><td class="n">${fmtKg(a.weightClassKg)}</td><td class="n">${s.records}</td>`);
       if (o.showMissing) h.push(`<td class="n">${s.missingDays}</td>`);
       h.push(
@@ -294,7 +320,15 @@ export function reportBodyHtml(r: Report): string {
 
   if (o.groupBy === 'date' || single) {
     for (const d of [...r.days].reverse()) {
-      const cells = r.cells.filter((c) => c.date === d && keep(c));
+      const dayCmp = compareBy(o.sortBy ?? 'division');
+      const it = (c: ReportCell): SortItem => ({
+        athlete: c.athlete,
+        division: c.e?.record.ageDivisionAtTime,
+        classKg: c.e?.record.weightClassKgAtTime,
+        status: c.e?.status,
+        catDelta: c.e?.categoryDeltaKg ?? null,
+      });
+      const cells = r.cells.filter((c) => c.date === d && keep(c)).sort((x, y) => dayCmp(it(x), it(y)));
       if (!cells.length) continue;
       const k = r.dayCounts[d];
       h.push(
@@ -303,12 +337,24 @@ export function reportBodyHtml(r: Report): string {
         }</h2>`,
       );
       h.push(`<table class="rt">${head('Athlete')}<tbody>`);
-      for (const c of cells)
-        h.push(row(`<b>${esc(fullName(c.athlete))}</b> <small class="rmuted">${esc(c.athlete.ageDivision)}</small>`, c));
+      let lastG = '';
+      const divOf = (c: ReportCell) => c.e?.record.ageDivisionAtTime ?? c.athlete.ageDivision;
+      for (const c of cells) {
+        if (byDivision && groupOf(divOf(c)) !== lastG) {
+          lastG = groupOf(divOf(c));
+          h.push(groupRow(lastG, countIn(cells, lastG, divOf), nCols));
+        }
+        h.push(row(`<b>${esc(fullName(c.athlete))}</b> <small class="rmuted">${esc(divOf(c))}</small>`, c));
+      }
       h.push('</tbody></table>');
     }
   } else {
+    let lastG = '';
     for (const a of r.athletes) {
+      if (byDivision && groupOf(a.ageDivision) !== lastG) {
+        lastG = groupOf(a.ageDivision);
+        h.push(`<h2 class="rgrp-h">${esc(lastG)} <small class="rmuted">(${countIn(r.athletes, lastG, (x) => x.ageDivision)})</small></h2>`);
+      }
       const cells = r.cells.filter((c) => c.athlete.id === a.id && keep(c)).reverse();
       h.push(`<h2>${esc(fullName(a))} <small class="rmuted">${esc(a.ageDivision)} · ${fmtKg(a.weightClassKg)} kg · ID ${esc(a.id)}</small></h2>`);
       if (!cells.length) {
@@ -336,6 +382,8 @@ export const REPORT_CSS = `
 .rdoc .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.rdoc .b{font-weight:700}
 .rdoc .rb{display:inline-block;font-size:10px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:.03em}
 .rdoc .rmiss td{color:#7a8599}.rdoc .rnotes{max-width:260px}
+.rdoc .rgrp td{background:#e9eef6;font-weight:800;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#1c2c45;padding:5px 6px}
+.rdoc .rgrp-h{font-size:16px;color:#1f6feb;border-bottom:2px solid #1f6feb;padding-bottom:2px;margin-top:20px}
 .rdoc .rfoot{margin-top:14px;font-size:11px;color:#6b778c}
 .rdoc *{-webkit-print-color-adjust:exact;print-color-adjust:exact}.rdoc tr{break-inside:avoid}.rdoc h2{break-after:avoid}
 `;

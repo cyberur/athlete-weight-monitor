@@ -140,6 +140,7 @@ Reports → **Latest status**:
 - Each row shows the actual date of that weigh-in ("today", "2 days ago"), weight, change vs the weigh-in before it, class, category Δ, status, and optionally health and notes.
 - Athletes with no weigh-ins are listed as **NO DATA**.
 - Grouped Youth / Junior / Senior (optional), with counts per status.
+- **Sort** (Weight report and Latest status): Division → Class (default; Youth D→A, Junior, Senior with group headings), Name, Status (RED first, then by Δ), Category Δ (highest first, no data last).
 - Output: Copy text (WhatsApp), Print / PDF, HTML file, CSV.
 
 ### Attendance report

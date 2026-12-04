@@ -65,6 +65,14 @@ describe('latest status report', () => {
     expect(off).not.toContain('confidential');
   });
 
+  it('sortBy inside groups and without grouping', () => {
+    const ids = (p: Partial<LatestOptions>) => buildLatest(camp, athletes, recs, reasons, { ...opts, ...p }).groups.map((g) => g.rows.map((x) => x.athlete.id));
+    expect(ids({ groupByDivision: false, sortBy: 'name' })).toEqual([['s2', 'y1', 's1', 'j1', 'y2']]);
+    expect(ids({ groupByDivision: false, sortBy: 'status' })).toEqual([['j1', 's1', 's2', 'y1', 'y2']]); // RED, YELLOW, then GREEN with higher Δ first
+    expect(ids({ groupByDivision: false, sortBy: 'catDelta' })).toEqual([['j1', 's1', 's2', 'y1', 'y2']]);
+    expect(ids({ sortBy: 'catDelta' })).toEqual([['y1', 'y2'], ['j1'], ['s1', 's2']]);
+  });
+
   it('text and csv', () => {
     const t = latestText(r).split('\n');
     expect(t[0]).toBe('*Latest weights* as of 04/12/26');

@@ -3,11 +3,12 @@
  * (default today). Each row states the actual date of that weigh-in, so older data is never shown as current.
  */
 import type { Athlete, Camp, HealthReason, WeighIn } from './types';
-import { evaluateRecord, fullName, groupByAthlete, sortName, type EvaluatedRecord } from './calc';
+import { evaluateRecord, fullName, groupByAthlete, type EvaluatedRecord } from './calc';
 import { daysBetween, fmtDate } from './dates';
 import { csvSigned, describeRules, fmtKg, fmtSigned, type StatusOrMissing } from './weight';
 import { groupOf, divTag } from './attendance';
 import { csvCell } from './csv';
+import { compareBy, type SortBy } from './sorting';
 
 export interface LatestOptions {
   asOf: string;
@@ -15,6 +16,8 @@ export interface LatestOptions {
   showHealth: boolean;
   showNotes: boolean;
   includeRemoved: boolean;
+  /** Row order inside each group (optional for older saved settings). */
+  sortBy?: SortBy;
 }
 
 export interface LatestRow {
@@ -41,11 +44,6 @@ export interface Latest {
 }
 
 const GROUP_ORDER = ['Youth', 'Junior', 'Senior'];
-const YOUTH = ['youth d', 'youth c', 'youth b', 'youth a'];
-const youthRank = (d: string) => {
-  const i = YOUTH.indexOf(d.trim().toLowerCase());
-  return i === -1 ? 99 : i;
-};
 
 export function buildLatest(
   camp: Camp,
@@ -77,10 +75,11 @@ export function buildLatest(
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
     .map(([group, rows]) => ({
       group,
-      rows: rows.sort(
-        (x, y) =>
-          (o.groupByDivision ? youthRank(x.athlete.ageDivision) - youthRank(y.athlete.ageDivision) || x.athlete.weightClassKg - y.athlete.weightClassKg : 0) ||
-          sortName(x.athlete).localeCompare(sortName(y.athlete)),
+      rows: rows.sort((x, y) =>
+        compareBy(o.sortBy ?? 'division')(
+          { athlete: x.athlete, status: x.e?.status, catDelta: x.e?.categoryDeltaKg ?? null },
+          { athlete: y.athlete, status: y.e?.status, catDelta: y.e?.categoryDeltaKg ?? null },
+        ),
       ),
     }));
   return {
