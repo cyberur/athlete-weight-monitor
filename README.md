@@ -133,6 +133,17 @@ Re-importing the same file creates nothing new. Updates never touch weigh-in his
 - When Health status or Notes are on, the report is marked confidential. Turn both off before sharing a report outside the medical team.
 - Report settings are kept while the app stays open.
 
+### Squad (coach's watch-list)
+
+- Tap **☆** next to a name in **Roster** to add the athlete to the Squad (**★**); tap again to remove. Also available in Roster → Edit.
+- Filters:
+  - Weight report → Athletes → **★ Squad**;
+  - Latest status → **★ Squad only**;
+  - Team → **★ Squad only**;
+  - Roster → **★ Squad only**.
+- Squad athletes are marked ★ on the Team screen and in the weigh-in list.
+- The flag survives roster re-imports and is included in backups. It does not affect Attendance.
+
 ### Latest status report
 
 Reports → **Latest status**:

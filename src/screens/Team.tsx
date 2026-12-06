@@ -16,6 +16,7 @@ export function TeamScreen() {
   const [cls, setCls] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusOrMissing | 'UNHEALTHY' | ''>('');
   const [sort, setSort] = useState<SortKey>('status');
+  const [squadOnly, setSquadOnly] = useState(false);
 
   const active = useMemo(() => snap.athletes.filter((a) => a.active), [snap.athletes]);
   const rows = useMemo(() => buildTeamRows(active, snap.weighIns, date, camp.thresholds), [active, snap.weighIns, date, camp.thresholds]);
@@ -28,6 +29,7 @@ export function TeamScreen() {
   const shown = rows
     .filter((r) => {
       const a = r.athlete;
+      if (squadOnly && !a.squad) return false;
       if (q && !fullName(a).toLowerCase().includes(q.toLowerCase())) return false;
       if (division && a.ageDivision !== division) return false;
       if (cls && toCenti(a.weightClassKg) !== toCenti(Number(cls))) return false;
@@ -101,6 +103,13 @@ export function TeamScreen() {
           {countBtn('MISSING', counts.MISSING, 'Missing')}
           {countBtn('UNHEALTHY', unhealthy, 'Not healthy')}
         </div>
+        {active.some((a) => a.squad) && (
+          <div className="chips team-squad">
+            <button className={`chip ${squadOnly ? 'chip-on' : ''}`} aria-pressed={squadOnly} onClick={() => setSquadOnly(!squadOnly)} data-testid="team-squad">
+              ★ Squad only ({active.filter((a) => a.squad).length})
+            </button>
+          </div>
+        )}
         <div className="filters">
           <input type="search" placeholder="Search name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search name" />
           <select value={division} onChange={(e) => (setDivision(e.target.value), setCls(''))} aria-label="Division filter">
@@ -170,6 +179,7 @@ function Row({ r, reasonLabel }: { r: TeamRow; reasonLabel: (id?: string | null)
   return (
     <tr className={`row-${r.status.toLowerCase()}`} onClick={() => open(a.id)} data-testid={`row-${a.id}`}>
       <td className="name">
+        {a.squad && <span className="star-mark" title="Squad">★ </span>}
         {fullName(a)}
       </td>
       <td>{a.ageDivision}</td>
@@ -225,7 +235,10 @@ function Card({ r, reasonLabel }: { r: TeamRow; reasonLabel: (id?: string | null
   return (
     <button className={`tcard tcard-${r.status.toLowerCase()}`} onClick={() => open(a.id)} data-testid={`card-${a.id}`}>
       <div className="tcard-l1">
-        <span className="name">{fullName(a)}</span>
+        <span className="name">
+          {a.squad && <span className="star-mark">★ </span>}
+          {fullName(a)}
+        </span>
         <StatusBadge status={r.status} size="sm" />
       </div>
       <div className="tcard-l2">

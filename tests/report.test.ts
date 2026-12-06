@@ -74,6 +74,14 @@ describe('reports', () => {
     expect(on).toContain('no weigh-in');
   });
 
+  it('squad scope: only athletes marked as squad', () => {
+    const sq = athletes.map((x) => (x.id === 's2' || x.id === 'y1' ? { ...x, squad: true } : x));
+    const r = buildReport(camp, sq, records, reasons, opts({ scope: 'squad', sortBy: 'name' }));
+    expect(r.athletes.map((a) => a.id)).toEqual(['s2', 'y1']);
+    expect(reportBodyHtml(r)).toContain('Squad (2)');
+    expect(buildReport(camp, athletes, records, reasons, opts({ scope: 'squad' })).athletes).toHaveLength(0);
+  });
+
   it('sort options: name, status (RED first), category delta (highest first), division with group rows', () => {
     const one = (sortBy: ReportOptions['sortBy']) => buildReport(camp, athletes, records, reasons, opts({ sortBy }));
     // on 2026-11-13: s1 67.0 (+1.2 YELLOW), s2 57.2 (+0.5 GREEN), y1 no record

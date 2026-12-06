@@ -69,7 +69,7 @@ function LatestReport() {
   const html = useMemo(() => latestHtml(r), [r]);
   const base = `latest_${safeName(camp.name)}_${asOf}`;
   const share = canShareFiles();
-  const Chip = ({ k, label }: { k: 'groupByDivision' | 'showHealth' | 'showNotes' | 'includeRemoved'; label: string }) => (
+  const Chip = ({ k, label }: { k: 'groupByDivision' | 'showHealth' | 'showNotes' | 'includeRemoved' | 'squadOnly'; label: string }) => (
     <button className={`chip ${o[k] ? 'chip-on' : ''}`} aria-pressed={o[k]} onClick={() => setO({ ...o, [k]: !o[k] })} data-testid={`lat-${k}`}>
       {o[k] ? '✓ ' : ''}
       {label}
@@ -94,6 +94,7 @@ function LatestReport() {
           <div className="rs-label">Show</div>
           <div className="rs-body">
             <div className="chips">
+              <Chip k="squadOnly" label={`★ Squad only (${snap.athletes.filter((a) => a.squad && a.active).length})`} />
               <Chip k="groupByDivision" label="Group Youth / Junior / Senior" />
               <Chip k="showHealth" label="Health status" />
               <Chip k="showNotes" label="Notes" />
@@ -357,6 +358,7 @@ function WeightReport() {
               value={o.scope}
               options={[
                 ['all', 'All'],
+                ['squad', `★ Squad (${snap.athletes.filter((a) => a.squad && a.active).length})`],
                 ['division', 'Division'],
                 ['class', 'Weight class'],
                 ['selected', 'Selected'],
@@ -369,6 +371,9 @@ function WeightReport() {
                 })
               }
             />
+            {o.scope === 'squad' && !snap.athletes.some((a) => a.squad) && (
+              <p className="warn-text small" data-testid="squad-empty">No athletes are marked as Squad yet — tap ☆ next to a name in Roster.</p>
+            )}
             {o.scope === 'division' && (
               <select value={o.division ?? ''} onChange={(e) => set({ division: e.target.value })} aria-label="Division" data-testid="r-division">
                 {divisions.map((d) => (

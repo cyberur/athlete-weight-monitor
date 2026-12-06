@@ -219,7 +219,7 @@ export async function applyRosterImport(
 export async function upsertAthlete(
   db: DB,
   campId: string,
-  input: { id?: string; firstName: string; lastName: string; ageDivision: string; weightClassKg: number; excludeFromAttendance?: boolean },
+  input: { id?: string; firstName: string; lastName: string; ageDivision: string; weightClassKg: number; excludeFromAttendance?: boolean; squad?: boolean },
 ): Promise<Athlete> {
   if (!input.firstName.trim() || !input.lastName.trim()) throw new StorageError('First and last name are required');
   if (!input.ageDivision.trim()) throw new StorageError('Age division is required');
@@ -237,12 +237,21 @@ export async function upsertAthlete(
     weightClassKg: roundKg(input.weightClassKg),
     active: ex ? ex.active : true,
     excludeFromAttendance: input.excludeFromAttendance ?? ex?.excludeFromAttendance ?? false,
+    squad: input.squad ?? ex?.squad ?? false,
     createdAt: ex?.createdAt ?? ts,
     updatedAt: ts,
   };
   await tx.store.put(a);
   await tx.done;
   return a;
+}
+
+export async function setAthleteSquad(db: DB, campId: string, id: string, squad: boolean): Promise<void> {
+  const tx = db.transaction('athletes', 'readwrite');
+  const ex = await tx.store.get([campId, id]);
+  if (!ex) throw new StorageError('Athlete not found');
+  await tx.store.put({ ...ex, squad, updatedAt: now() });
+  await tx.done;
 }
 
 export async function setAthleteActive(db: DB, campId: string, id: string, active: boolean): Promise<void> {

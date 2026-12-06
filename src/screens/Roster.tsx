@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { go, useApp } from '../state';
-import { applyRosterImport, setAthleteActive, upsertAthlete } from '../db/db';
+import { applyRosterImport, setAthleteActive, setAthleteSquad, upsertAthlete } from '../db/db';
 import { parseRoster, previewRoster, type RosterParseResult, type RosterPreviewRow } from '../lib/validate';
 import { fullName, sortName } from '../lib/calc';
 import { fmtKg } from '../lib/weight';
@@ -16,20 +16,22 @@ export function RosterScreen() {
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<SortKey>('name');
   const [showRemoved, setShowRemoved] = useState(false);
+  const [squadOnly, setSquadOnly] = useState(false);
   const [editing, setEditing] = useState<Athlete | 'new' | null>(null);
   const [importState, setImportState] = useState<{ file: string; parsed: RosterParseResult; preview: RosterPreviewRow[] } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
   const list = useMemo(() => {
     const f = snap.athletes.filter(
-      (a) => (showRemoved || a.active) && (!q || fullName(a).toLowerCase().includes(q.toLowerCase()) || a.id.toLowerCase().includes(q.toLowerCase())),
+      (a) => (showRemoved || a.active) && (!squadOnly || a.squad) && (!q || fullName(a).toLowerCase().includes(q.toLowerCase()) || a.id.toLowerCase().includes(q.toLowerCase())),
     );
     return f.sort((a, b) => {
       if (sort === 'division') return a.ageDivision.localeCompare(b.ageDivision) || sortName(a).localeCompare(sortName(b));
       if (sort === 'class') return a.weightClassKg - b.weightClassKg || sortName(a).localeCompare(sortName(b));
       return sortName(a).localeCompare(sortName(b));
     });
-  }, [snap.athletes, q, sort, showRemoved]);
+  }, [snap.athletes, q, sort, showRemoved, squadOnly]);
+  const squadCount = snap.athletes.filter((a) => a.active && a.squad).length;
   const activeCount = snap.athletes.filter((a) => a.active).length;
   const removedCount = snap.athletes.length - activeCount;
   const historyCount = (id: string) => snap.weighIns.filter((w) => w.athleteId === id).length;
@@ -53,7 +55,7 @@ export function RosterScreen() {
         <div>
           <h1>Roster</h1>
           <div className="muted">
-            {activeCount} active{removedCount ? ` · ${removedCount} removed` : ''} · camp “{camp.name}”
+            {activeCount} active{removedCount ? ` · ${removedCount} removed` : ''} · ★ {squadCount} in Squad · camp “{camp.name}”
           </div>
         </div>
         <div className="row-gap">
@@ -81,6 +83,9 @@ export function RosterScreen() {
               <option value="division">Sort: Division</option>
               <option value="class">Sort: Weight class</option>
             </select>
+            <label className="check">
+              <input type="checkbox" checked={squadOnly} onChange={(e) => setSquadOnly(e.target.checked)} data-testid="roster-squad-only" /> ★ Squad only
+            </label>
             {removedCount > 0 && (
               <label className="check">
                 <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} /> Show removed
@@ -102,6 +107,16 @@ export function RosterScreen() {
               {list.map((a) => (
                 <tr key={a.id} className={a.active ? '' : 'removed'}>
                   <td className="name">
+                    <button
+                      className={`star ${a.squad ? 'star-on' : ''}`}
+                      aria-pressed={!!a.squad}
+                      aria-label={a.squad ? `Remove ${fullName(a)} from Squad` : `Add ${fullName(a)} to Squad`}
+                      title="Squad"
+                      onClick={() => run((d) => setAthleteSquad(d, camp.id, a.id, !a.squad), a.squad ? `${fullName(a)} removed from Squad` : `${fullName(a)} added to Squad`)}
+                      data-testid={`squad-${a.id}`}
+                    >
+                      {a.squad ? '★' : '☆'}
+                    </button>
                     <button className="link-btn" onClick={() => go(`athlete/${encodeURIComponent(a.id)}`)}>
                       {fullName(a)}
                     </button>
@@ -299,13 +314,14 @@ function AthleteForm({
   athlete: Athlete | null;
   existingIds: Set<string>;
   onClose: () => void;
-  onSave: (v: { id?: string; firstName: string; lastName: string; ageDivision: string; weightClassKg: number; excludeFromAttendance: boolean }) => Promise<void>;
+  onSave: (v: { id?: string; firstName: string; lastName: string; ageDivision: string; weightClassKg: number; excludeFromAttendance: boolean; squad: boolean }) => Promise<void>;
 }) {
   const { snap } = useApp();
   const [first, setFirst] = useState(athlete?.firstName ?? '');
   const [last, setLast] = useState(athlete?.lastName ?? '');
   const [id, setId] = useState(athlete?.id ?? '');
   const [noAtt, setNoAtt] = useState(!!athlete?.excludeFromAttendance);
+  const [squad, setSquad] = useState(!!athlete?.squad);
   const [division, setDivision] = useState(athlete?.ageDivision ?? snap.reference.divisions[0]?.name ?? '');
   const divRef = snap.reference.divisions.find((d) => d.name === division);
   const classInRef = (kg: number) => divRef?.classes.some((c) => Math.round(c.kg * 100) === Math.round(kg * 100));
@@ -329,7 +345,7 @@ function AthleteForm({
           <button
             className="btn btn-primary"
             disabled={!valid}
-            onClick={() => onSave({ id: athlete?.id ?? (id.trim() || undefined), firstName: first, lastName: last, ageDivision: division, weightClassKg: kg, excludeFromAttendance: noAtt })}
+            onClick={() => onSave({ id: athlete?.id ?? (id.trim() || undefined), firstName: first, lastName: last, ageDivision: division, weightClassKg: kg, excludeFromAttendance: noAtt, squad })}
             data-testid="athlete-save"
           >
             Save
@@ -386,6 +402,13 @@ function AthleteForm({
             <input inputMode="decimal" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="e.g. 70.3" data-testid="f-custom" />
           </label>
         )}
+        <label className="check att-check">
+          <input type="checkbox" checked={squad} onChange={(e) => setSquad(e.target.checked)} data-testid="f-squad" />
+          <span>
+            ★ Squad
+            <small className="muted"> — coach's watch-list; reports and Team can show only these athletes</small>
+          </span>
+        </label>
         <label className="check att-check">
           <input type="checkbox" checked={noAtt} onChange={(e) => setNoAtt(e.target.checked)} data-testid="f-no-attendance" />
           <span>

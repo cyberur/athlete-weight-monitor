@@ -11,6 +11,7 @@ import {
   saveThresholds,
   saveWeighIn,
   setAthleteActive,
+  setAthleteSquad,
   upsertAthlete,
 } from '../src/db/db';
 import { parseBackup, parseRoster, previewRoster } from '../src/lib/validate';
@@ -107,6 +108,22 @@ describe('roster import', () => {
     expect(parseBackup(JSON.stringify(b)).ok).toBe(true);
     await upsertAthlete(db, camp.id, { ...row, excludeFromAttendance: false });
     expect((await loadSnapshot(db)).athletes[0].excludeFromAttendance).toBe(false);
+  });
+
+  it('squad flag: toggle, survives roster re-import and edit, valid in backup', async () => {
+    const db = await fresh();
+    const camp = await createCamp(db, { name: 'C' });
+    const row = { id: 'q1', firstName: 'A', lastName: 'B', ageDivision: 'Senior', weightClassKg: 70.3 };
+    await applyRosterImport(db, camp.id, [row]);
+    await setAthleteSquad(db, camp.id, 'q1', true);
+    await applyRosterImport(db, camp.id, [{ ...row, weightClassKg: 77.1 }]);
+    await upsertAthlete(db, camp.id, { ...row, firstName: 'Ab' }); // edit without squad field keeps it
+    let a = (await loadSnapshot(db)).athletes[0];
+    expect(a.squad).toBe(true);
+    expect(parseBackup(JSON.stringify(await exportBackup(db))).ok).toBe(true);
+    await setAthleteSquad(db, camp.id, 'q1', false);
+    a = (await loadSnapshot(db)).athletes[0];
+    expect(a.squad).toBe(false);
   });
 
   it('removing an athlete keeps history; re-import reactivates', async () => {

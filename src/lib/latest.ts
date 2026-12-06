@@ -16,6 +16,8 @@ export interface LatestOptions {
   showHealth: boolean;
   showNotes: boolean;
   includeRemoved: boolean;
+  /** Only athletes marked as Squad (optional for older saved settings). */
+  squadOnly?: boolean;
   /** Row order inside each group (optional for older saved settings). */
   sortBy?: SortBy;
 }
@@ -58,7 +60,7 @@ export function buildLatest(
   const counts: Record<StatusOrMissing, number> = { RED: 0, YELLOW: 0, GREEN: 0, MISSING: 0 };
   const groups = new Map<string, LatestRow[]>();
   let weighedOnDate = 0;
-  const list = athletes.filter((a) => a.active || o.includeRemoved);
+  const list = athletes.filter((a) => (a.active || o.includeRemoved) && (!o.squadOnly || a.squad));
   for (const a of list) {
     const recs = by.get(a.id) ?? [];
     const last = recs.reduce<WeighIn | null>((m, w) => (!m || w.date > m.date ? w : m), null);
@@ -118,7 +120,7 @@ export function latestHtml(r: Latest): string {
   const o = r.options;
   const h: string[] = [];
   h.push(`<header class="rh"><div class="att-kicker">LATEST STATUS</div>`);
-  h.push(`<h1 class="att-date">All athletes — latest weigh-in as of ${esc(fmtDate(o.asOf, { weekday: true, year: true }))}</h1>`);
+  h.push(`<h1 class="att-date">${o.squadOnly ? 'Squad' : 'All athletes'} — latest weigh-in as of ${esc(fmtDate(o.asOf, { weekday: true, year: true }))}</h1>`);
   h.push(
     `<div class="rmeta">${esc(r.camp.name)} · ${r.total} athletes · weighed on this date: <b>${r.weighedOnDate}</b> · Generated ${esc(new Date(r.generatedAt).toLocaleString())}</div>`,
   );
@@ -179,7 +181,7 @@ export function latestText(r: Latest): string {
   const o = r.options;
   const d = o.asOf.split('-');
   const L: string[] = [];
-  L.push(`*Latest weights* as of ${d[2]}/${d[1]}/${d[0].slice(2)}`);
+  L.push(`*Latest weights${o.squadOnly ? ' — Squad' : ''}* as of ${d[2]}/${d[1]}/${d[0].slice(2)}`);
   L.push(`RED ${r.counts.RED} · YELLOW ${r.counts.YELLOW} · GREEN ${r.counts.GREEN}${r.counts.MISSING ? ` · no data ${r.counts.MISSING}` : ''}`);
   for (const g of r.groups) {
     L.push('');

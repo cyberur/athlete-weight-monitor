@@ -73,6 +73,15 @@ describe('latest status report', () => {
     expect(ids({ sortBy: 'catDelta' })).toEqual([['y1', 'y2'], ['j1'], ['s1', 's2']]);
   });
 
+  it('squad only', () => {
+    const sq = athletes.map((x) => (x.id === 's2' || x.id === 'y2' ? { ...x, squad: true } : x));
+    const r2 = buildLatest(camp, sq, recs, reasons, { ...opts, squadOnly: true });
+    expect(r2.total).toBe(2);
+    expect(r2.groups.flatMap((g) => g.rows.map((x) => x.athlete.id))).toEqual(['y2', 's2']);
+    expect(latestHtml(r2)).toContain('Squad — latest weigh-in');
+    expect(latestText(r2).split('\n')[0]).toBe('*Latest weights — Squad* as of 04/12/26');
+  });
+
   it('text and csv', () => {
     const t = latestText(r).split('\n');
     expect(t[0]).toBe('*Latest weights* as of 04/12/26');

@@ -25,6 +25,8 @@ export interface Athlete {
   active: boolean; // false = removed from active roster, history kept
   /** Weighed and monitored as usual, but never listed in the Attendance report. */
   excludeFromAttendance?: boolean;
+  /** Coach's watch-list ("Squad"); reports and Team can filter to these athletes only. */
+  squad?: boolean;
   createdAt: string;
   updatedAt: string;
 }

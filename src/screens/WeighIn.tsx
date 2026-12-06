@@ -211,6 +211,7 @@ export function WeighInScreen() {
                 data-testid={`pick-${a.id}`}
               >
                 <span className="ath-item-name">
+                  {a.squad && <span className="star-mark">★ </span>}
                   {fullName(a)}
                   <small>
                     {a.ageDivision} · {fmtKg(a.weightClassKg)}

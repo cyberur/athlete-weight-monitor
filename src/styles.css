@@ -435,3 +435,7 @@ label.disabled { opacity: .5; }
 .att-check input { margin-top: 2px; }
 
 @media (max-width: 480px) { .report-type button { padding: 0 10px; font-size: .88rem; } }
+
+.star { border: 0; background: none; font-size: 1.25rem; line-height: 1; padding: 4px 6px 4px 0; cursor: pointer; color: #b7c0cd; min-width: 30px; min-height: 36px; vertical-align: middle; }
+.star-on, .star-mark { color: #e0a000; }
+.team-squad { margin: 0 0 8px; }

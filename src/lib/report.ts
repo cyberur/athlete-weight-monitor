@@ -12,7 +12,7 @@ import { groupOf } from './attendance';
 
 export const MAX_REPORT_DAYS = 366;
 
-export type AthleteScope = 'all' | 'division' | 'class' | 'selected';
+export type AthleteScope = 'all' | 'squad' | 'division' | 'class' | 'selected';
 export type GroupBy = 'athlete' | 'date';
 
 export interface ReportOptions {
@@ -99,6 +99,7 @@ export function selectAthletes(all: Athlete[], o: ReportOptions): Athlete[] {
     .filter((a) => {
       if (o.scope === 'selected') return o.selectedIds.includes(a.id);
       if (!o.includeRemoved && !a.active) return false;
+      if (o.scope === 'squad') return !!a.squad;
       if (o.scope === 'division') return a.ageDivision === o.division;
       if (o.scope === 'class') return Math.round(a.weightClassKg * 100) === Math.round((o.classKg ?? -1) * 100);
       return true;
@@ -194,6 +195,7 @@ export function scopeLabel(r: Report): string {
   if (o.scope === 'selected')
     return r.athletes.length === 1 ? fullName(r.athletes[0]) : `${r.athletes.length} selected athletes`;
   const removed = o.includeRemoved ? ' (incl. removed)' : '';
+  if (o.scope === 'squad') return `Squad${removed}`;
   if (o.scope === 'division') return `Division: ${o.division}${removed}`;
   if (o.scope === 'class') return `Weight class: ${fmtKg(o.classKg)} kg${removed}`;
   return `All athletes${removed}`;
