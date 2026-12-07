@@ -162,7 +162,8 @@ export function TeamScreen() {
       </div>
       {!shown.length && <p className="muted pad">No athletes match the filters.</p>}
       <p className="legend muted small">
-        Daily Δ = change since the athlete's previous recorded weigh-in (interval shown when more than one day). Cat. Δ = weight − class limit.
+        Weight, Cat. Δ and Status = the athlete's LAST reading on this date (time and ×number of readings shown). Daily Δ = first reading of
+        the day vs first reading of the previous recorded day (interval shown when more than one day). Cat. Δ = weight − class limit.
         Missing = no weigh-in on this date; the last earlier weight is shown in grey with its own date.
       </p>
     </div>
@@ -186,7 +187,16 @@ function Row({ r, reasonLabel }: { r: TeamRow; reasonLabel: (id?: string | null)
       <td className="num">{fmtKg(e ? e.record.weightClassKgAtTime : a.weightClassKg)}</td>
       <td className="num strong">
         {e ? (
-          fmtKg(e.record.weightKg)
+          <>
+            {fmtKg(e.record.weightKg)}
+            {(e.record.time || r.readings > 1) && (
+              <small className="muted reading-meta">
+                {' '}
+                {e.record.time ?? ''}
+                {r.readings > 1 ? ` ×${r.readings}` : ''}
+              </small>
+            )}
+          </>
         ) : r.lastBefore ? (
           <span className="stale" title="Last earlier weigh-in, not this date">
             {fmtKg(r.lastBefore.weightKg)} <small>({fmtDate(r.lastBefore.date)})</small>
@@ -247,7 +257,16 @@ function Card({ r, reasonLabel }: { r: TeamRow; reasonLabel: (id?: string | null
         </span>
         {e ? (
           <>
-            <span className="strong">{fmtKg(e.record.weightKg)} kg</span>
+            <span className="strong">
+              {fmtKg(e.record.weightKg)} kg
+              {(e.record.time || r.readings > 1) && (
+                <small className="muted">
+                  {' '}
+                  {e.record.time ?? ''}
+                  {r.readings > 1 ? ` ×${r.readings}` : ''}
+                </small>
+              )}
+            </span>
             <span>
               Δ {e.daily ? `${fmtSigned(e.daily.deltaKg)}${e.daily.days > 1 ? ` (${intervalLabel(e.daily)})` : ''}` : '—'}
             </span>

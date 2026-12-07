@@ -195,7 +195,43 @@ describe('csv', () => {
     expect(lines).toHaveLength(3);
     expect(lines[0].startsWith('camp_id,camp_name,date')).toBe(true);
     expect(lines[2]).toContain('"Camp, ""A"""');
-    expect(lines[2]).toContain(',2026-11-17,a,Al,Bo,Senior,70.3,71.5,2026-11-16,1,-0.5,1.2,YELLOW,yes,,');
+    expect(lines[2]).toContain(',2026-11-17,,1/1,a,Al,Bo,Senior,70.3,71.5,2026-11-16,1,-0.5,-0.5,1.2,YELLOW,yes,,');
     expect(lines[2]).toContain(`"'=cmd, ""x"""`);
+  });
+});
+
+import { dayReadings, evaluateRecord as ev2, inRound, previousBefore as pb2 } from '../src/lib/calc';
+describe('several readings per day', () => {
+  const r = (id: string, date: string, time: string | undefined, kg: number): WeighIn => ({ ...w('a', date, kg), id, ...(time ? { time } : {}), createdAt: id });
+  const list = [
+    r('m1', '2026-12-05', '07:30', 63.0),
+    r('e1', '2026-12-05', '18:30', 62.4),
+    r('e2', '2026-12-05', '19:30', 61.9),
+    r('m2', '2026-12-06', '07:20', 62.5),
+    r('e3', '2026-12-06', '18:30', 62.0),
+  ];
+  it('orders by time within the day; legacy (no time) first', () => {
+    expect(dayReadings([...list, r('x0', '2026-12-05', undefined, 64)], '2026-12-05').map((x) => x.id)).toEqual(['x0', 'm1', 'e1', 'e2']);
+  });
+  it('day trend compares FIRST readings (morning to morning)', () => {
+    const e = ev2(list[4], list, three);
+    expect(e.daily).toMatchObject({ deltaKg: -0.5, previousDate: '2026-12-05', days: 1 }); // 62.5 vs 63.0
+    expect(e.prev).toMatchObject({ deltaKg: -0.5, sameDay: true }); // 62.0 vs 62.5
+    expect(e.fromFirst).toBe(-0.5);
+    expect([e.indexInDay, e.countInDay]).toEqual([2, 2]);
+  });
+  it('first reading of a day: change vs previous reading is vs last night', () => {
+    const e = ev2(list[3], list, three);
+    expect(e.prev).toMatchObject({ deltaKg: 0.6, sameDay: false }); // 62.5 vs 61.9 (19:30)
+    expect(e.fromFirst).toBeNull();
+  });
+  it('previousBefore returns the last reading of the previous day', () => {
+    expect(pb2(list, '2026-12-06')?.id).toBe('e2');
+  });
+  it('rounds: only readings at/after the round start count', () => {
+    expect(inRound(list[0], '2026-12-05', '18:00')).toBe(false);
+    expect(inRound(list[1], '2026-12-05', '18:00')).toBe(true);
+    expect(inRound(list[0], '2026-12-05', null)).toBe(true);
+    expect(inRound(r('x', '2026-12-05', undefined, 60), '2026-12-05', '18:00')).toBe(false);
   });
 });

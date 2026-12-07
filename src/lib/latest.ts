@@ -3,7 +3,7 @@
  * (default today). Each row states the actual date of that weigh-in, so older data is never shown as current.
  */
 import type { Athlete, Camp, HealthReason, WeighIn } from './types';
-import { evaluateRecord, fullName, groupByAthlete, type EvaluatedRecord } from './calc';
+import { evaluateRecord, fullName, groupByAthlete, sortReadings, type EvaluatedRecord } from './calc';
 import { daysBetween, fmtDate } from './dates';
 import { csvSigned, describeRules, fmtKg, fmtSigned, type StatusOrMissing } from './weight';
 import { groupOf, divTag } from './attendance';
@@ -63,7 +63,8 @@ export function buildLatest(
   const list = athletes.filter((a) => (a.active || o.includeRemoved) && (!o.squadOnly || a.squad));
   for (const a of list) {
     const recs = by.get(a.id) ?? [];
-    const last = recs.reduce<WeighIn | null>((m, w) => (!m || w.date > m.date ? w : m), null);
+    const sorted = sortReadings(recs);
+    const last = sorted[sorted.length - 1] ?? null; // latest READING on or before as-of (time-aware)
     const e = last ? evaluateRecord(last, recs, camp.thresholds) : null;
     const row: LatestRow = { athlete: a, e, daysAgo: last ? daysBetween(last.date, o.asOf) : null, status: e ? e.status : 'MISSING' };
     counts[row.status]++;
@@ -107,7 +108,7 @@ const BADGE: Record<StatusOrMissing, string> = {
 const badge = (s: StatusOrMissing, label?: string) => `<span class="rb" style="${BADGE[s]}">${label ?? s}</span>`;
 const col = (s: StatusOrMissing) => (s === 'RED' ? '#d42b2b' : s === 'YELLOW' ? '#9a6700' : s === 'GREEN' ? '#12863f' : '#7a8599');
 
-export const LATEST_CSS = `.rdoc .lat-t{table-layout:fixed;min-width:640px}.rdoc .lat-t th:nth-child(1){width:19%}.rdoc .lat-t th:nth-child(2){width:7%}.rdoc .lat-t th:nth-child(3){width:7%}.rdoc .lat-t th:nth-child(4){width:14%}.rdoc .lat-t th:nth-child(5){width:8%}.rdoc .lat-t th:nth-child(6){width:9%}.rdoc .lat-t th:nth-child(7){width:8%}.rdoc .lat-t th:nth-child(8){width:9%}`;
+export const LATEST_CSS = `.rdoc .rtime{color:#1f6feb;font-weight:700}.rdoc .lat-t{table-layout:fixed;min-width:640px}.rdoc .lat-t th:nth-child(1){width:19%}.rdoc .lat-t th:nth-child(2){width:7%}.rdoc .lat-t th:nth-child(3){width:7%}.rdoc .lat-t th:nth-child(4){width:14%}.rdoc .lat-t th:nth-child(5){width:8%}.rdoc .lat-t th:nth-child(6){width:9%}.rdoc .lat-t th:nth-child(7){width:8%}.rdoc .lat-t th:nth-child(8){width:9%}`;
 
 export function agoLabel(days: number | null): string {
   if (days === null) return '';
@@ -155,9 +156,14 @@ export function latestHtml(r: Latest): string {
       const stale = (row.daysAgo ?? 0) > 0;
       h.push(
         `<tr><td>${name}</td><td>${esc(divLabel(a, g.group))}</td><td class="n">${fmtKg(w.weightClassKgAtTime)}</td>` +
-          `<td>${esc(fmtDate(w.date))} <small class="${stale ? 'rgap' : 'rmuted'}">${agoLabel(row.daysAgo)}</small></td>` +
+          `<td>${esc(fmtDate(w.date))}${w.time ? ` <b class="rtime">${esc(w.time)}</b>` : ''} <small class="${stale ? 'rgap' : 'rmuted'}">${agoLabel(row.daysAgo)}${e.countInDay > 1 ? ` · ×${e.countInDay}` : ''}</small></td>` +
           `<td class="n b">${fmtKg(w.weightKg)}</td>` +
-          `<td class="n">${e.daily ? fmtSigned(e.daily.deltaKg) + (e.daily.days > 1 ? ` <small class="rgap">/${e.daily.days}d</small>` : '') : '—'}</td>` +
+          `<td class="n">${
+            e.prev
+              ? fmtSigned(e.prev.deltaKg) +
+                (e.prev.sameDay ? ` <small class="rmuted">vs ${esc(e.prev.previous.time ?? 'earlier')}</small>` : e.prev.days > 1 ? ` <small class="rgap">/${e.prev.days}d</small>` : '')
+              : '—'
+          }</td>` +
           `<td class="n b" style="color:${col(e.status)}">${fmtSigned(e.categoryDeltaKg)}</td><td>${badge(e.status)}</td>` +
           (o.showHealth
             ? `<td>${w.healthy ? '<span style="color:#12863f">✓</span>' : `<b style="color:#7b3fbf">✚ ${esc(r.reasonLabel(w.healthReasonId) || 'Not healthy')}</b>`}</td>`
@@ -169,7 +175,7 @@ export function latestHtml(r: Latest): string {
     h.push('</tbody></table>');
   }
   h.push(
-    `<p class="rfoot">Each row shows the athlete's most recent weigh-in on or before the as-of date, with its actual date. Change = vs the weigh-in before it.${
+    `<p class="rfoot">Each row shows the athlete's most recent weigh-in on or before the as-of date, with its actual date. Change = vs the reading before it (same day: “vs HH:MM”).${
       o.showHealth || o.showNotes ? ' Contains health information — confidential.' : ''
     }</p>`,
   );
@@ -192,7 +198,8 @@ export function latestText(r: Latest): string {
       if (!row.e) return L.push(`${head} — no data`);
       const w = row.e.record;
       let s = `${head} → ${fmtKg(w.weightKg)} kg (${fmtSigned(row.e.categoryDeltaKg)}) ${row.e.status}`;
-      if (row.daysAgo) s += ` [${fmtDate(w.date)}]`;
+      if (row.daysAgo) s += ` [${fmtDate(w.date)}${w.time ? ' ' + w.time : ''}]`;
+      else if (w.time && row.e.countInDay > 1) s += ` [${w.time}]`;
       if (o.showHealth && !w.healthy) s += ` ✚ ${r.reasonLabel(w.healthReasonId) || 'not healthy'}`;
       if (o.showNotes && w.notes) s += ` — ${w.notes}`;
       L.push(s);
@@ -203,7 +210,7 @@ export function latestText(r: Latest): string {
 
 export function latestCsv(r: Latest): string {
   const o = r.options;
-  const head = ['as_of', 'group', 'athlete_id', 'first_name', 'last_name', 'age_division', 'weight_class_kg', 'last_date', 'days_ago', 'weight_kg', 'previous_date', 'daily_delta_kg', 'category_delta_kg', 'status'];
+  const head = ['as_of', 'group', 'athlete_id', 'first_name', 'last_name', 'age_division', 'weight_class_kg', 'last_date', 'last_time', 'days_ago', 'weight_kg', 'previous_date', 'previous_time', 'change_kg', 'category_delta_kg', 'status'];
   if (o.showHealth) head.push('healthy', 'health_reason');
   if (o.showNotes) head.push('notes');
   const lines = [head.join(',')];
@@ -214,7 +221,7 @@ export function latestCsv(r: Latest): string {
       const w = e?.record;
       const v: (string | number)[] = [
         o.asOf, g.group, a.id, a.firstName, a.lastName, a.ageDivision, csvSigned(w?.weightClassKgAtTime ?? a.weightClassKg),
-        w?.date ?? '', row.daysAgo ?? '', csvSigned(w?.weightKg), e?.daily?.previousDate ?? '', csvSigned(e?.daily?.deltaKg),
+        w?.date ?? '', w?.time ?? '', row.daysAgo ?? '', csvSigned(w?.weightKg), e?.prev?.previous.date ?? '', e?.prev?.previous.time ?? '', csvSigned(e?.prev?.deltaKg),
         csvSigned(e?.categoryDeltaKg), e ? e.status : 'NO_DATA',
       ];
       if (o.showHealth) v.push(w ? (w.healthy ? 'yes' : 'no') : '', w ? r.reasonLabel(w.healthReasonId) : '');

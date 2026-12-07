@@ -12,6 +12,9 @@ import {
   saveWeighIn,
   setAthleteActive,
   setAthleteSquad,
+  startRound,
+  removeLastRound,
+  currentRoundStart,
   upsertAthlete,
 } from '../src/db/db';
 import { parseBackup, parseRoster, previewRoster } from '../src/lib/validate';
@@ -143,19 +146,44 @@ describe('roster import', () => {
 });
 
 describe('weigh-ins', () => {
-  it('creates once per day and corrects instead of duplicating', async () => {
+  it('every save without id is a NEW reading (nothing overwritten); id corrects that reading only', async () => {
     const db = await fresh();
     const camp = await createCamp(db, { name: 'C' });
     const a = await upsertAthlete(db, camp.id, { id: 'a1', firstName: 'A', lastName: 'B', ageDivision: 'Senior', weightClassKg: 70.3 });
-    const r1 = await saveWeighIn(db, { campId: camp.id, athleteId: a.id, date: '2026-11-17', weightKg: 73.0, healthy: true });
-    expect(r1.created).toBe(true);
-    const r2 = await saveWeighIn(db, { campId: camp.id, athleteId: a.id, date: '2026-11-17', weightKg: 72.4, healthy: true });
-    expect(r2.created).toBe(false);
-    expect(r2.record.id).toBe(r1.record.id);
-    const s = await loadSnapshot(db);
-    expect(s.weighIns).toHaveLength(1);
-    expect(s.weighIns[0].weightKg).toBe(72.4);
-    expect(buildTeamRows(s.athletes, s.weighIns, '2026-11-17', s.camp!.thresholds)[0].status).toBe('RED');
+    const base = { campId: camp.id, athleteId: a.id, date: '2026-11-17', healthy: true };
+    const r1 = await saveWeighIn(db, { ...base, weightKg: 73.0, time: '07:40' });
+    const r2 = await saveWeighIn(db, { ...base, weightKg: 72.4, time: '18:30' });
+    const r3 = await saveWeighIn(db, { ...base, weightKg: 71.9, time: '19:30' });
+    expect([r1.created, r2.created, r3.created]).toEqual([true, true, true]);
+    let s = await loadSnapshot(db);
+    expect(s.weighIns).toHaveLength(3);
+    // correct the 18:30 reading only
+    const c = await saveWeighIn(db, { ...base, id: r2.record.id, weightKg: 72.2 });
+    expect(c.created).toBe(false);
+    expect(c.record.time).toBe('18:30'); // time kept when not passed
+    s = await loadSnapshot(db);
+    expect(s.weighIns.map((w) => [w.time, w.weightKg]).sort()).toEqual([['07:40', 73], ['18:30', 72.2], ['19:30', 71.9]]);
+    // team uses the LAST reading for status: 71.9 - 70.3 = +1.6 → YELLOW (default 2.0 / 1.0)
+    const row = buildTeamRows(s.athletes, s.weighIns, '2026-11-17', s.camp!.thresholds)[0];
+    expect(row.onDate?.record.weightKg).toBe(71.9);
+    expect(row.status).toBe('YELLOW');
+    expect(row.readings).toBe(3);
+    await expect(saveWeighIn(db, { ...base, weightKg: 70, time: '25:00' })).rejects.toThrow(/time/);
+    await expect(saveWeighIn(db, { ...base, id: 'nope', weightKg: 70 })).rejects.toThrow(/not found/);
+  });
+
+  it('rounds: start, list, undo', async () => {
+    const db = await fresh();
+    const camp = await createCamp(db, { name: 'C' });
+    await startRound(db, camp.id, '2026-11-17', '18:30');
+    await startRound(db, camp.id, '2026-11-17', '20:00');
+    let c = (await loadSnapshot(db)).camp!;
+    expect(currentRoundStart(c, '2026-11-17')).toBe('20:00');
+    expect(currentRoundStart(c, '2026-11-18')).toBeNull();
+    await removeLastRound(db, camp.id, '2026-11-17');
+    c = (await loadSnapshot(db)).camp!;
+    expect(c.rounds).toEqual({ '2026-11-17': ['18:30'] });
+    expect(parseBackup(JSON.stringify(await exportBackup(db))).ok).toBe(true);
   });
 
   it('rejects weights below 20 kg', async () => {
@@ -258,10 +286,50 @@ describe('persistence, backup, restore', () => {
     expect(parseBackup(JSON.stringify(orphan)).errors.join()).toMatch(/unknown athlete/);
     const badW = { ...good, weighIns: [{ ...good.weighIns[0], weightKg: 5 }] };
     expect(parseBackup(JSON.stringify(badW)).ok).toBe(false);
-    const dup = { ...good, weighIns: [good.weighIns[0], { ...good.weighIns[0], id: 'other' }] };
-    expect(parseBackup(JSON.stringify(dup)).errors.join()).toMatch(/same athlete and day/);
+    const twoSameDay = { ...good, weighIns: [good.weighIns[0], { ...good.weighIns[0], id: 'other', time: '19:00' }] };
+    expect(parseBackup(JSON.stringify(twoSameDay)).ok).toBe(true); // several readings per day are valid now
+    const badTime = { ...good, weighIns: [{ ...good.weighIns[0], time: '7:5' }] };
+    expect(parseBackup(JSON.stringify(badTime)).errors.join()).toMatch(/invalid time/);
     const badT = { ...good, camp: { ...good.camp, thresholds: { redAboveKg: 1, yellowFromKg: 3, yellowEnabled: true } } };
     expect(parseBackup(JSON.stringify(badT)).ok).toBe(false);
     expect(parseRoster(JSON.stringify(good)).fatal).toMatch(/backup/);
+  });
+});
+
+describe('migration v1 → v2', () => {
+  it('opens a v1 database (unique day index) without losing data, then allows several readings per day', async () => {
+    const { openDB } = await import('idb');
+    const name = `mig-${Math.random()}`;
+    const v1 = await openDB(name, 1, {
+      upgrade(db) {
+        db.createObjectStore('meta');
+        db.createObjectStore('camps', { keyPath: 'id' });
+        const a = db.createObjectStore('athletes', { keyPath: ['campId', 'id'] });
+        a.createIndex('byCamp', 'campId');
+        const w = db.createObjectStore('weighIns', { keyPath: 'id' });
+        w.createIndex('byCamp', 'campId');
+        w.createIndex('byAthleteDay', ['campId', 'athleteId', 'date'], { unique: true });
+        const r = db.createObjectStore('healthReasons', { keyPath: 'id' });
+        r.createIndex('byKey', 'key', { unique: true });
+      },
+    });
+    const ts = '2026-11-17T08:00:00.000Z';
+    await v1.put('camps', { id: 'c1', name: 'Old', thresholds: { redAboveKg: 2, yellowFromKg: 1, yellowEnabled: true }, createdAt: ts, updatedAt: ts });
+    await v1.put('meta', 'c1', 'activeCampId');
+    await v1.put('athletes', { campId: 'c1', id: 'a1', firstName: 'A', lastName: 'B', ageDivision: 'Senior', weightClassKg: 70.3, active: true, createdAt: ts, updatedAt: ts });
+    await v1.put('weighIns', { id: 'w1', campId: 'c1', athleteId: 'a1', date: '2026-11-17', weightKg: 72, healthy: true, ageDivisionAtTime: 'Senior', weightClassKgAtTime: 70.3, createdAt: ts, updatedAt: ts });
+    v1.close();
+
+    const db = await openDatabase(name);
+    let s = await loadSnapshot(db);
+    expect(s.camp?.name).toBe('Old');
+    expect(s.weighIns).toHaveLength(1);
+    expect(s.weighIns[0]).toMatchObject({ id: 'w1', weightKg: 72 });
+    await saveWeighIn(db, { campId: 'c1', athleteId: 'a1', date: '2026-11-17', weightKg: 71.4, healthy: true, time: '19:00' });
+    s = await loadSnapshot(db);
+    expect(s.weighIns).toHaveLength(2);
+    const team = buildTeamRows(s.athletes, s.weighIns, '2026-11-17', s.camp!.thresholds)[0];
+    expect(team.onDate?.record.weightKg).toBe(71.4); // legacy reading (no time) counts as earlier
+    expect(team.onDate?.fromFirst).toBe(-0.6);
   });
 });

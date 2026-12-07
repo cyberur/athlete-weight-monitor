@@ -1,11 +1,13 @@
 import type { Athlete, Camp, HealthReason, WeighIn } from './types';
-import { evaluateRecord, groupByAthlete } from './calc';
+import { compareReadings, evaluateRecord, groupByAthlete } from './calc';
 import { csvSigned } from './weight';
 
 const HEADER = [
   'camp_id',
   'camp_name',
   'date',
+  'time',
+  'reading_of_day',
   'athlete_id',
   'first_name',
   'last_name',
@@ -15,6 +17,7 @@ const HEADER = [
   'previous_date',
   'days_since_previous',
   'daily_delta_kg',
+  'change_vs_previous_reading_kg',
   'category_delta_kg',
   'status',
   'healthy',
@@ -32,7 +35,8 @@ export function csvCell(v: string | number | boolean | null | undefined): string
 }
 
 /**
- * CSV of all weigh-ins: comma separated, dot decimal, ISO 8601 dates (YYYY-MM-DD), UTF-8 with BOM,
+ * CSV of all readings (one row per reading; daily_delta = first reading of the day vs first reading of the
+ * previous day; change_vs_previous_reading = vs the reading just before): comma separated, dot decimal, ISO 8601 dates (YYYY-MM-DD), UTF-8 with BOM,
  * CRLF line endings. Status uses the thresholds active at export time.
  */
 export function weighInsToCsv(camp: Camp, athletes: Athlete[], weighIns: WeighIn[], reasons: HealthReason[]): string {
@@ -40,11 +44,11 @@ export function weighInsToCsv(camp: Camp, athletes: Athlete[], weighIns: WeighIn
   const rs = new Map(reasons.map((r) => [r.id, r.label]));
   const groups = groupByAthlete(weighIns);
   const rows = [...weighIns].sort((a, b) =>
-    a.date === b.date
-      ? (ath.get(a.athleteId)?.lastName ?? '').localeCompare(ath.get(b.athleteId)?.lastName ?? '')
-      : a.date < b.date
-        ? -1
-        : 1,
+    a.date !== b.date
+      ? compareReadings(a, b)
+      : a.athleteId === b.athleteId
+        ? compareReadings(a, b)
+        : (ath.get(a.athleteId)?.firstName ?? '').localeCompare(ath.get(b.athleteId)?.firstName ?? ''),
   );
   const lines = [HEADER.join(',')];
   for (const w of rows) {
@@ -55,6 +59,8 @@ export function weighInsToCsv(camp: Camp, athletes: Athlete[], weighIns: WeighIn
         camp.id,
         camp.name,
         w.date,
+        w.time ?? '',
+        `${e.indexInDay}/${e.countInDay}`,
         w.athleteId,
         a?.firstName ?? '',
         a?.lastName ?? '',
@@ -64,6 +70,7 @@ export function weighInsToCsv(camp: Camp, athletes: Athlete[], weighIns: WeighIn
         e.daily?.previousDate ?? '',
         e.daily?.days ?? '',
         csvSigned(e.daily?.deltaKg),
+        csvSigned(e.prev?.deltaKg),
         csvSigned(e.categoryDeltaKg),
         e.status,
         w.healthy ? 'yes' : 'no',

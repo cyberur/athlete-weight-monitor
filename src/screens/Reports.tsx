@@ -10,6 +10,7 @@ import {
   REPORT_CSS,
   validateReportOptions,
   type AthleteScope,
+  type ReadingsMode,
   type ReportOptions,
 } from '../lib/report';
 import { addDays, isIsoDate } from '../lib/dates';
@@ -458,6 +459,17 @@ function WeightReport() {
           </div>
         </div>
 
+        <div className="rs-row">
+          <div className="rs-label">Readings</div>
+          <div className="rs-body">
+            <select value={o.readings ?? 'all'} onChange={(e) => set({ readings: e.target.value as ReadingsMode })} aria-label="Readings per day" data-testid="r-readings">
+              <option value="all">All readings of the day</option>
+              <option value="first">First reading of each day (morning)</option>
+              <option value="last">Last reading of each day</option>
+            </select>
+            <p className="small muted">Change = vs the previous reading in the report (“vs 18:30” within a day, “/3d” across several days).</p>
+          </div>
+        </div>
         <div className="rs-row">
           <div className="rs-label">Sort</div>
           <div className="rs-body">

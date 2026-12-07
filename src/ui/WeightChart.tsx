@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { WeighIn } from '../lib/types';
 import { categoryDelta, evaluateStatus, fmtKg, fmtSigned, type Thresholds } from '../lib/weight';
 import { addDays, daysBetween, fmtShort } from '../lib/dates';
+import { sortReadings } from '../lib/calc';
 
 const STATUS_COLOR = { RED: 'var(--red)', YELLOW: 'var(--yellow)', GREEN: 'var(--green)' } as const;
 
@@ -31,7 +32,7 @@ export function WeightChart({
     return () => ro.disconnect();
   }, []);
 
-  const pts = useMemo(() => [...records].sort((a, b) => (a.date < b.date ? -1 : 1)), [records]);
+  const pts = useMemo(() => sortReadings(records), [records]);
 
   if (!pts.length)
     return (
@@ -44,8 +45,11 @@ export function WeightChart({
   const m = { l: 44, r: 16, t: 16, b: 34 };
   const first = pts[0].date;
   const last = pts[pts.length - 1].date;
-  const spanDays = Math.max(1, daysBetween(first, last));
   const x0 = first;
+  // position on a true time axis: day offset + fraction of the day (readings without a time sit at the day start)
+  const frac = (t?: string) => (t ? (Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))) / 1440 : 0);
+  const pos = (p: WeighIn) => daysBetween(x0, p.date) + frac(p.time);
+  const spanDays = Math.max(1, daysBetween(first, last), pos(pts[pts.length - 1]));
   const values = [...pts.map((p) => p.weightKg), ...pts.map((p) => p.weightClassKgAtTime), currentClassKg];
   let lo = Math.floor(Math.min(...values) - 0.5);
   let hi = Math.ceil(Math.max(...values) + 0.5);
@@ -57,7 +61,9 @@ export function WeightChart({
   const iw = width - m.l - m.r;
   const ih = height - m.t - m.b;
   const pad = pts.length === 1 ? 0.5 : 0;
-  const X = (d: string) => m.l + ((daysBetween(x0, d) + pad) / (spanDays + 2 * pad || 1)) * iw;
+  const Xp = (v: number) => m.l + ((v + pad) / (spanDays + 2 * pad || 1)) * iw;
+  const X = (d: string) => Xp(daysBetween(x0, d));
+  const XR = (p: WeighIn) => Xp(pos(p));
   const Y = (v: number) => m.t + (1 - (v - lo) / (hi - lo)) * ih;
 
   // y ticks
@@ -73,8 +79,8 @@ export function WeightChart({
   // limit step line
   const limitPath: string[] = [];
   pts.forEach((p, i) => {
-    const xs = i === 0 ? m.l : X(p.date);
-    const xe = i === pts.length - 1 ? m.l + iw : X(pts[i + 1].date);
+    const xs = i === 0 ? m.l : XR(p);
+    const xe = i === pts.length - 1 ? m.l + iw : XR(pts[i + 1]);
     limitPath.push(`${i === 0 ? 'M' : 'L'}${xs},${Y(p.weightClassKgAtTime)} L${xe},${Y(p.weightClassKgAtTime)}`);
   });
 
@@ -106,16 +112,16 @@ export function WeightChart({
         {pts.slice(1).map((p, i) => {
           const a = pts[i];
           const gap = daysBetween(a.date, p.date) > 1;
-          return <line key={p.id} x1={X(a.date)} y1={Y(a.weightKg)} x2={X(p.date)} y2={Y(p.weightKg)} className={gap ? 'series gap' : 'series'} />;
+          return <line key={p.id} x1={XR(a)} y1={Y(a.weightKg)} x2={XR(p)} y2={Y(p.weightKg)} className={gap ? 'series gap' : 'series'} />;
         })}
         {pts.map((p) => {
           const st = evaluateStatus(categoryDelta(p.weightKg, p.weightClassKgAtTime), thresholds);
           return (
             <g key={p.id} onClick={() => setSel(sel === p.id ? null : p.id)} className="pt" data-testid="chart-point">
-              <circle cx={X(p.date)} cy={Y(p.weightKg)} r={14} fill="transparent" />
-              <circle cx={X(p.date)} cy={Y(p.weightKg)} r={sel === p.id ? 7 : 5} fill={STATUS_COLOR[st]} stroke="#fff" strokeWidth={2}>
+              <circle cx={XR(p)} cy={Y(p.weightKg)} r={14} fill="transparent" />
+              <circle cx={XR(p)} cy={Y(p.weightKg)} r={sel === p.id ? 7 : 5} fill={STATUS_COLOR[st]} stroke="#fff" strokeWidth={2}>
                 <title>
-                  {fmtShort(p.date)}: {fmtKg(p.weightKg)} kg ({fmtSigned(categoryDelta(p.weightKg, p.weightClassKgAtTime))} vs limit)
+                  {fmtShort(p.date)}{p.time ? ` ${p.time}` : ''}: {fmtKg(p.weightKg)} kg ({fmtSigned(categoryDelta(p.weightKg, p.weightClassKgAtTime))} vs limit)
                 </title>
               </circle>
             </g>
@@ -125,10 +131,14 @@ export function WeightChart({
       {selected && (
         <div
           className="tooltip"
-          style={{ left: Math.min(Math.max(X(selected.date) - 70, 4), width - 150), top: Math.max(Y(selected.weightKg) - 64, 0) }}
+          style={{ left: Math.min(Math.max(XR(selected) - 70, 4), width - 150), top: Math.max(Y(selected.weightKg) - 64, 0) }}
           data-testid="chart-tooltip"
         >
-          <strong>{fmtShort(selected.date)}</strong> · {fmtKg(selected.weightKg)} kg
+          <strong>
+            {fmtShort(selected.date)}
+            {selected.time ? ` ${selected.time}` : ''}
+          </strong>{' '}
+          · {fmtKg(selected.weightKg)} kg
           <br />
           {fmtSigned(categoryDelta(selected.weightKg, selected.weightClassKgAtTime))} kg vs {fmtKg(selected.weightClassKgAtTime)}
         </div>

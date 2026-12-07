@@ -99,12 +99,35 @@ describe('reports', () => {
     expect(reportBodyHtml(one('name'))).not.toContain('class="rgrp"');
   });
 
+  it('several readings per day: all / first / last, change within the day, counts by end of day', () => {
+    const multi = [
+      ...records,
+      { ...records[2], id: 's1-13-e', time: '18:30', weightKg: 66.2, createdAt: 'z' }, // evening reading on 13th
+    ].map((w) => (w.id === records[2].id ? { ...w, time: '07:30' } : w));
+    const all = buildReport(camp, athletes, multi, reasons, opts({ sortBy: 'name' }));
+    const s1 = all.cells.filter((c) => c.athlete.id === 's1');
+    expect(s1.map((c) => [c.e?.record.time, c.e?.record.weightKg, c.change?.deltaKg, c.change?.sameDay])).toEqual([
+      ['07:30', 67, -0.9, false],
+      ['18:30', 66.2, -0.8, true],
+    ]);
+    expect(all.dayCounts['2026-11-13']).toEqual({ RED: 0, YELLOW: 0, GREEN: 2, MISSING: 1 }); // s1 ends day at +0.4
+    const html = reportBodyHtml(all);
+    expect(html).toContain('vs 07:30');
+    expect(html).toContain('<small class="rtime">18:30</small>');
+    const first = buildReport(camp, athletes, multi, reasons, opts({ readings: 'first' }));
+    expect(first.cells.filter((c) => c.athlete.id === 's1').map((c) => c.e?.record.weightKg)).toEqual([67]);
+    const last = buildReport(camp, athletes, multi, reasons, opts({ readings: 'last', from: '2026-11-12', to: '2026-11-13' }));
+    expect(last.cells.filter((c) => c.athlete.id === 's1').map((c) => [c.e?.record.weightKg, c.change?.deltaKg])).toEqual([[67.9, -0.6], [66.2, -1.7]]);
+    const range = buildReport(camp, athletes, multi, reasons, opts({ from: '2026-11-10', to: '2026-11-13', scope: 'selected', selectedIds: ['s1'] }));
+    expect(range.summaries[0]).toMatchObject({ records: 4, missingDays: 1, unhealthyDays: 1, minKg: 66.2 });
+  });
+
   it('CSV columns follow the toggles', () => {
     const r = buildReport(camp, athletes, records, reasons, opts({ from: '2026-11-12', to: '2026-11-13', showNotes: false, showHealth: false, showMissing: false, sortBy: 'name' }));
     const lines = reportCsv(r).replace('﻿', '').trim().split('\r\n');
-    expect(lines[0]).toBe('date,athlete_id,first_name,last_name,age_division,weight_class_kg,weight_kg,previous_date,days_since_previous,daily_delta_kg,category_delta_kg,status');
+    expect(lines[0]).toBe('date,time,athlete_id,first_name,last_name,age_division,weight_class_kg,weight_kg,previous_date,previous_time,days_since_previous,change_kg,category_delta_kg,status');
     expect(lines).toHaveLength(1 + 4); // s1×2, y1×1, s2×1 — missing rows omitted
     expect(lines.join()).not.toContain('secret');
-    expect(lines[1]).toBe('2026-11-12,s1,Khalid,Mansoori,Senior,65.8,67.9,2026-11-10,2,-0.6,2.1,RED');
+    expect(lines[1]).toBe('2026-11-12,,s1,Khalid,Mansoori,Senior,65.8,67.9,2026-11-10,,2,-0.6,2.1,RED');
   });
 });

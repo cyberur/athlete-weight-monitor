@@ -119,11 +119,11 @@ function ThresholdSection() {
         <button className="btn btn-primary" disabled={!!err || !dirty} onClick={() => apply(draft)} data-testid="t-apply">
           Apply thresholds
         </button>
-        <button className="btn btn-sm" onClick={() => apply({ redAboveKg: 2, yellowFromKg: 1, yellowEnabled: true })}>
-          Preset: 3 zones ({fmtSigned(2)} / {fmtSigned(1)})
+        <button className="btn btn-sm" onClick={() => apply({ redAboveKg: 2, yellowFromKg: 1, yellowEnabled: true })} data-testid="preset-base">
+          Preset: Base (GREEN &lt; {fmtSigned(1)}, RED &gt; {fmtSigned(2)})
         </button>
-        <button className="btn btn-sm" onClick={() => apply({ redAboveKg: 0.5, yellowFromKg: 0.5, yellowEnabled: false })}>
-          Preset: 2 zones ({fmtSigned(0.5)})
+        <button className="btn btn-sm" onClick={() => apply({ redAboveKg: 1, yellowFromKg: 0.5, yellowEnabled: true })} data-testid="preset-tight">
+          Preset: Tight (GREEN &lt; {fmtSigned(0.5)}, RED &gt; {fmtSigned(1)})
         </button>
       </div>
     </section>

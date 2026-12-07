@@ -3,7 +3,7 @@
  * and which fields to include. Pure functions → used for the on-screen preview, print/PDF, HTML and CSV.
  */
 import type { Athlete, Camp, HealthReason, WeighIn } from './types';
-import { evaluateRecord, fullName, groupByAthlete, sortName, type EvaluatedRecord } from './calc';
+import { evaluateRecord, fullName, groupByAthlete, sortName, sortReadings, type EvaluatedRecord } from './calc';
 import { addDays, daysBetween, fmtDate, isIsoDate } from './dates';
 import { csvSigned, deltaKg, fmtKg, fmtSigned, describeRules, type StatusOrMissing } from './weight';
 import { csvCell } from './csv';
@@ -14,6 +14,8 @@ export const MAX_REPORT_DAYS = 366;
 
 export type AthleteScope = 'all' | 'squad' | 'division' | 'class' | 'selected';
 export type GroupBy = 'athlete' | 'date';
+/** Which readings of a day to include: all of them, only the first (morning) or only the last. */
+export type ReadingsMode = 'all' | 'first' | 'last';
 
 export interface ReportOptions {
   from: string;
@@ -33,6 +35,7 @@ export interface ReportOptions {
   showSummary: boolean;
   /** Row order. Optional so settings saved before this option existed still work. */
   sortBy?: SortBy;
+  readings?: ReadingsMode;
 }
 
 export const defaultReportOptions = (today: string): ReportOptions => ({
@@ -50,12 +53,23 @@ export const defaultReportOptions = (today: string): ReportOptions => ({
   showMissing: true,
   showSummary: true,
   sortBy: 'division',
+  readings: 'all',
 });
+
+export interface CellChange {
+  deltaKg: number;
+  previousDate: string;
+  previousTime?: string;
+  days: number;
+  sameDay: boolean;
+}
 
 export interface ReportCell {
   athlete: Athlete;
   date: string;
   e: EvaluatedRecord | null; // null = missing
+  /** Change vs the previous reading in the selected series (all readings / first / last of each day). */
+  change: CellChange | null;
 }
 
 export interface AthleteSummary {
@@ -127,27 +141,49 @@ export function buildReport(
   const dayCounts: Report['dayCounts'] = {};
   for (const d of days) dayCounts[d] = { RED: 0, YELLOW: 0, GREEN: 0, MISSING: 0 };
 
+  const mode: ReadingsMode = o.readings ?? 'all';
   for (const a of athletes) {
-    const list = byAthlete.get(a.id) ?? [];
-    const byDate = new Map(list.map((w) => [w.date, w]));
+    const list = sortReadings(byAthlete.get(a.id) ?? []);
+    // the series over the athlete's whole history, so the first change inside the period has a reference
+    let series = list;
+    if (mode !== 'all') {
+      const pick = new Map<string, WeighIn>();
+      for (const w of list) if (mode === 'last' || !pick.has(w.date)) pick.set(w.date, w);
+      series = [...pick.values()];
+    }
+    const changeOf = new Map<string, CellChange>();
+    series.forEach((w, i) => {
+      if (!i) return;
+      const p = series[i - 1];
+      changeOf.set(w.id, { deltaKg: deltaKg(w.weightKg, p.weightKg), previousDate: p.date, previousTime: p.time, days: daysBetween(p.date, w.date), sameDay: p.date === w.date });
+    });
     const inRange: WeighIn[] = [];
     let lastEval: EvaluatedRecord | null = null;
     let unhealthy = 0;
+    let missing = 0;
     const rs = new Set<string>();
     for (const d of days) {
-      const w = byDate.get(d);
-      const e = w ? evaluateRecord(w, list, camp.thresholds) : null;
-      cells.push({ athlete: a, date: d, e });
-      dayCounts[d][e ? e.status : 'MISSING']++;
-      if (w && e) {
+      const items = series.filter((w) => w.date === d);
+      if (!items.length) {
+        cells.push({ athlete: a, date: d, e: null, change: null });
+        dayCounts[d].MISSING++;
+        missing++;
+        continue;
+      }
+      let sick = false;
+      for (const w of items) {
+        const e = evaluateRecord(w, list, camp.thresholds);
+        cells.push({ athlete: a, date: d, e, change: changeOf.get(w.id) ?? null });
         inRange.push(w);
         lastEval = e;
         if (!w.healthy) {
-          unhealthy++;
+          sick = true;
           const l = reasonLabel(w.healthReasonId);
           if (l) rs.add(l);
         }
       }
+      if (sick) unhealthy++;
+      dayCounts[d][(lastEval as EvaluatedRecord).status]++; // status at the end of that day (in the chosen series)
     }
     const weights = inRange.map((w) => w.weightKg);
     const first = inRange[0];
@@ -155,7 +191,7 @@ export function buildReport(
     summaries.push({
       athlete: a,
       records: inRange.length,
-      missingDays: days.length - inRange.length,
+      missingDays: missing,
       first,
       last,
       changeKg: first && last && first !== last ? deltaKg(last.weightKg, first.weightKg) : null,
@@ -254,7 +290,7 @@ export function reportBodyHtml(r: Report): string {
 
   const head = (first: string) => {
     const c = [`<th>${first}</th>`, '<th class="n">Weight</th>'];
-    if (o.showDaily) c.push('<th class="n">Daily Δ</th>');
+    if (o.showDaily) c.push('<th class="n">Change</th>');
     if (o.showCategory) c.push('<th class="n">Class</th><th class="n">Cat. Δ</th>');
     if (o.showStatus) c.push('<th>Status</th>');
     if (o.showHealth) c.push('<th>Health</th>');
@@ -272,7 +308,16 @@ export function reportBodyHtml(r: Report): string {
     const c = [`<td>${first}</td>`, `<td class="n b">${fmtKg(w.weightKg)}</td>`];
     if (o.showDaily)
       c.push(
-        `<td class="n">${e.daily ? fmtSigned(e.daily.deltaKg) + (e.daily.days > 1 ? ` <small class="rgap">/${e.daily.days}d</small>` : '') : '—'}</td>`,
+        `<td class="n">${
+          cell.change
+            ? fmtSigned(cell.change.deltaKg) +
+              (cell.change.sameDay
+                ? ` <small class="rmuted">vs ${esc(cell.change.previousTime ?? 'earlier')}</small>`
+                : cell.change.days > 1
+                  ? ` <small class="rgap">/${cell.change.days}d</small>`
+                  : '')
+            : '—'
+        }</td>`,
       );
     if (o.showCategory)
       c.push(`<td class="n">${fmtKg(w.weightClassKgAtTime)}</td><td class="n b" style="color:${catColor(e.status)}">${fmtSigned(e.categoryDeltaKg)}</td>`);
@@ -330,7 +375,12 @@ export function reportBodyHtml(r: Report): string {
         status: c.e?.status,
         catDelta: c.e?.categoryDeltaKg ?? null,
       });
-      const cells = r.cells.filter((c) => c.date === d && keep(c)).sort((x, y) => dayCmp(it(x), it(y)));
+      // order athletes by their LAST reading that day, keep each athlete's readings together in time order
+      const lastCell = new Map<string, ReportCell>();
+      for (const c of r.cells) if (c.date === d) lastCell.set(c.athlete.id, c);
+      const cells = r.cells
+        .filter((c) => c.date === d && keep(c))
+        .sort((x, y) => dayCmp(it(lastCell.get(x.athlete.id)!), it(lastCell.get(y.athlete.id)!)) || (x.athlete.id === y.athlete.id ? 0 : x.athlete.id < y.athlete.id ? -1 : 1));
       if (!cells.length) continue;
       const k = r.dayCounts[d];
       h.push(
@@ -340,13 +390,18 @@ export function reportBodyHtml(r: Report): string {
       );
       h.push(`<table class="rt">${head('Athlete')}<tbody>`);
       let lastG = '';
+      let prevAthlete = '';
       const divOf = (c: ReportCell) => c.e?.record.ageDivisionAtTime ?? c.athlete.ageDivision;
       for (const c of cells) {
         if (byDivision && groupOf(divOf(c)) !== lastG) {
           lastG = groupOf(divOf(c));
-          h.push(groupRow(lastG, countIn(cells, lastG, divOf), nCols));
+          const uniq = [...new Map(cells.map((x) => [x.athlete.id, x])).values()];
+          h.push(groupRow(lastG, countIn(uniq, lastG, divOf), nCols));
         }
-        h.push(row(`<b>${esc(fullName(c.athlete))}</b> <small class="rmuted">${esc(divOf(c))}</small>`, c));
+        const repeat = prevAthlete === c.athlete.id;
+        prevAthlete = c.athlete.id;
+        const t = c.e?.record.time ? ` <small class="rtime">${esc(c.e.record.time)}</small>` : '';
+        h.push(row(repeat ? `<span class="rmuted">〃</span>${t}` : `<b>${esc(fullName(c.athlete))}</b> <small class="rmuted">${esc(divOf(c))}</small>${t}`, c));
       }
       h.push('</tbody></table>');
     }
@@ -364,7 +419,7 @@ export function reportBodyHtml(r: Report): string {
         continue;
       }
       h.push(`<table class="rt">${head('Date')}<tbody>`);
-      for (const c of cells) h.push(row(esc(fmtDate(c.date, { weekday: true })), c));
+      for (const c of cells) h.push(row(esc(fmtDate(c.date, { weekday: true })) + (c.e?.record.time ? ` <small class="rtime">${esc(c.e.record.time)}</small>` : ''), c));
       h.push('</tbody></table>');
     }
   }
@@ -386,6 +441,7 @@ export const REPORT_CSS = `
 .rdoc .rmiss td{color:#7a8599}.rdoc .rnotes{max-width:260px}
 .rdoc .rgrp td{background:#e9eef6;font-weight:800;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#1c2c45;padding:5px 6px}
 .rdoc .rgrp-h{font-size:16px;color:#1f6feb;border-bottom:2px solid #1f6feb;padding-bottom:2px;margin-top:20px}
+.rdoc .rtime{color:#1f6feb;font-weight:700;font-variant-numeric:tabular-nums}
 .rdoc .rfoot{margin-top:14px;font-size:11px;color:#6b778c}
 .rdoc *{-webkit-print-color-adjust:exact;print-color-adjust:exact}.rdoc tr{break-inside:avoid}.rdoc h2{break-after:avoid}
 `;
@@ -403,8 +459,8 @@ export function reportStandaloneHtml(r: Report): string {
 
 export function reportCsv(r: Report): string {
   const o = r.options;
-  const head = ['date', 'athlete_id', 'first_name', 'last_name', 'age_division', 'weight_class_kg', 'weight_kg'];
-  if (o.showDaily) head.push('previous_date', 'days_since_previous', 'daily_delta_kg');
+  const head = ['date', 'time', 'athlete_id', 'first_name', 'last_name', 'age_division', 'weight_class_kg', 'weight_kg'];
+  if (o.showDaily) head.push('previous_date', 'previous_time', 'days_since_previous', 'change_kg');
   if (o.showCategory) head.push('category_delta_kg');
   if (o.showStatus) head.push('status');
   if (o.showHealth) head.push('healthy', 'health_reason');
@@ -415,13 +471,13 @@ export function reportCsv(r: Report): string {
     if (!c.e && !o.showMissing) continue;
     const a = c.athlete;
     const w = c.e?.record;
-    const v: (string | number)[] = [c.date, a.id, a.firstName, a.lastName, w?.ageDivisionAtTime ?? a.ageDivision, csvSigned(w?.weightClassKgAtTime ?? a.weightClassKg), w ? csvSigned(w.weightKg) : ''];
-    if (o.showDaily) v.push(c.e?.daily?.previousDate ?? '', c.e?.daily?.days ?? '', csvSigned(c.e?.daily?.deltaKg));
+    const v: (string | number)[] = [c.date, w?.time ?? '', a.id, a.firstName, a.lastName, w?.ageDivisionAtTime ?? a.ageDivision, csvSigned(w?.weightClassKgAtTime ?? a.weightClassKg), w ? csvSigned(w.weightKg) : ''];
+    if (o.showDaily) v.push(c.change?.previousDate ?? '', c.change?.previousTime ?? '', c.change?.days ?? '', csvSigned(c.change?.deltaKg));
     if (o.showCategory) v.push(c.e ? csvSigned(c.e.categoryDeltaKg) : '');
     if (o.showStatus) v.push(c.e ? c.e.status : 'MISSING');
     if (o.showHealth) v.push(w ? (w.healthy ? 'yes' : 'no') : '', w ? r.reasonLabel(w.healthReasonId) : '');
     if (o.showNotes) v.push(w?.notes ?? '');
     lines.push(v.map(csvCell).join(','));
   }
-  return '﻿' + lines.join('\r\n') + '\r\n';
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }

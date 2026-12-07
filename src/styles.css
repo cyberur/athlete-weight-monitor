@@ -439,3 +439,16 @@ label.disabled { opacity: .5; }
 .star { border: 0; background: none; font-size: 1.25rem; line-height: 1; padding: 4px 6px 4px 0; cursor: pointer; color: #b7c0cd; min-width: 30px; min-height: 36px; vertical-align: middle; }
 .star-on, .star-mark { color: #e0a000; }
 .team-squad { margin: 0 0 8px; }
+
+/* ---------- several readings per day ---------- */
+.round-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.readings { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.readings-k { font-size: .78rem; font-weight: 700; color: var(--muted); }
+.reading { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 4px 10px; min-height: 36px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.reading-on { border-color: var(--yellow); background: var(--yellow-bg); }
+.reading-new { border-style: dashed; color: var(--accent); font-weight: 600; }
+.mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mode-time { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.mode-time input { width: auto; min-height: 30px; padding: 0 6px; font-size: 15px; }
+.chip-over.chip-on { background: var(--red); border-color: var(--red); }
+@media (max-width: 699px) { .round-box .btn-sm { min-height: 32px; padding: 0 8px; font-size: .8rem; } .weigh-topline { flex-wrap: wrap; } }

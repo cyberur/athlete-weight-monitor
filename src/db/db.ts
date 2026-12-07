@@ -63,7 +63,7 @@ const now = () => new Date().toISOString();
 export async function openDatabase(name = DEFAULT_DB_NAME): Promise<DB> {
   return openDB<Schema>(name, DB_SCHEMA_VERSION, {
     // Migrations are additive only; never delete stores holding user data.
-    upgrade(db, oldVersion) {
+    upgrade(db, oldVersion, _newVersion, tx) {
       if (oldVersion < 1) {
         db.createObjectStore('meta');
         db.createObjectStore('camps', { keyPath: 'id' });
@@ -71,13 +71,20 @@ export async function openDatabase(name = DEFAULT_DB_NAME): Promise<DB> {
         a.createIndex('byCamp', 'campId');
         const w = db.createObjectStore('weighIns', { keyPath: 'id' });
         w.createIndex('byCamp', 'campId');
-        w.createIndex('byAthleteDay', ['campId', 'athleteId', 'date'], { unique: true });
+        w.createIndex('byAthleteDay', ['campId', 'athleteId', 'date']); // v2: several readings per day
         const r = db.createObjectStore('healthReasons', { keyPath: 'id' });
         r.createIndex('byKey', 'key', { unique: true });
         // Starter vocabulary (illustrative, user can add more; never deleted automatically)
         const ts = new Date().toISOString();
         for (const label of ['Respiratory infection', 'Gastrointestinal illness', 'Injury', 'Fever', 'Other'])
           r.put({ id: uuid(), label, key: label.toLowerCase(), createdAt: ts, useCount: 0 });
+      }
+      if (oldVersion >= 1 && oldVersion < 2) {
+        // v1 → v2: allow several readings per athlete per day. Records are untouched;
+        // only the uniqueness constraint of the index is dropped.
+        const w = tx.objectStore('weighIns');
+        if (w.indexNames.contains('byAthleteDay')) w.deleteIndex('byAthleteDay');
+        w.createIndex('byAthleteDay', ['campId', 'athleteId', 'date']);
       }
     },
     blocked() {
@@ -296,10 +303,20 @@ export interface WeighInInput {
   healthy: boolean;
   healthReasonId?: string | null;
   notes?: string;
+  /** Edit this existing reading. Without it a NEW reading is always created (nothing is overwritten). */
+  id?: string;
+  /** 'HH:MM'. For a new reading it defaults to none; pass the current time from the UI. Undefined on edit = keep. */
+  time?: string | null;
+}
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function nowTime(d = new Date()): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /**
- * Creates or corrects the single record for (camp, athlete, day).
+ * Creates a new reading, or corrects the reading given by `id`.
  * Snapshots the athlete's current division/class onto the record.
  */
 export async function saveWeighIn(db: DB, input: WeighInInput): Promise<{ record: WeighIn; created: boolean }> {
@@ -308,8 +325,14 @@ export async function saveWeighIn(db: DB, input: WeighInInput): Promise<{ record
   const tx = db.transaction(['weighIns', 'athletes', 'healthReasons'], 'readwrite');
   const athlete = await tx.objectStore('athletes').get([input.campId, input.athleteId]);
   if (!athlete) throw new StorageError('Athlete not found');
+  if (input.time && !TIME_RE.test(input.time)) throw new StorageError('Invalid time');
   const store = tx.objectStore('weighIns');
-  const ex = await store.index('byAthleteDay').get([input.campId, input.athleteId, input.date]);
+  let ex: WeighIn | undefined;
+  if (input.id) {
+    ex = await store.get(input.id);
+    if (!ex || ex.campId !== input.campId || ex.athleteId !== input.athleteId) throw new StorageError('Reading not found');
+  }
+  const time = input.time === undefined ? ex?.time : input.time || undefined;
   const ts = now();
   const healthReasonId = input.healthy ? null : (input.healthReasonId ?? null);
   const rec: WeighIn = {
@@ -317,6 +340,7 @@ export async function saveWeighIn(db: DB, input: WeighInInput): Promise<{ record
     campId: input.campId,
     athleteId: input.athleteId,
     date: input.date,
+    ...(time ? { time } : {}),
     weightKg: roundKg(input.weightKg),
     healthy: input.healthy,
     healthReasonId,
@@ -335,6 +359,40 @@ export async function saveWeighIn(db: DB, input: WeighInInput): Promise<{ record
   }
   await tx.done;
   return { record: rec, created: !ex };
+}
+
+/** Start an extra weigh-in round on `date` at `time` ('HH:MM'). Progress is then counted from this time. */
+export async function startRound(db: DB, campId: string, date: string, time: string): Promise<Camp> {
+  if (!isIsoDate(date) || !TIME_RE.test(time)) throw new StorageError('Invalid round time');
+  const tx = db.transaction('camps', 'readwrite');
+  const c = await tx.store.get(campId);
+  if (!c) throw new StorageError('Camp not found');
+  const rounds = { ...(c.rounds ?? {}) };
+  rounds[date] = [...new Set([...(rounds[date] ?? []), time])].sort();
+  const next = { ...c, rounds, updatedAt: now() };
+  await tx.store.put(next);
+  await tx.done;
+  return next;
+}
+
+/** Undo the most recent round of `date` (e.g. started by mistake). Readings are not affected. */
+export async function removeLastRound(db: DB, campId: string, date: string): Promise<Camp> {
+  const tx = db.transaction('camps', 'readwrite');
+  const c = await tx.store.get(campId);
+  if (!c) throw new StorageError('Camp not found');
+  const rounds = { ...(c.rounds ?? {}) };
+  const list = (rounds[date] ?? []).slice(0, -1);
+  if (list.length) rounds[date] = list;
+  else delete rounds[date];
+  const next = { ...c, rounds, updatedAt: now() };
+  await tx.store.put(next);
+  await tx.done;
+  return next;
+}
+
+export function currentRoundStart(camp: Camp, date: string): string | null {
+  const r = camp.rounds?.[date];
+  return r && r.length ? r[r.length - 1] : null;
 }
 
 export async function deleteWeighIn(db: DB, id: string): Promise<void> {

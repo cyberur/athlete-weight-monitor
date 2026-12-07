@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { go, useApp } from '../state';
-import { evaluateHistory, fullName, intervalLabel } from '../lib/calc';
+import { evaluateHistory, fullName, readingChange } from '../lib/calc';
 import { fmtKg, fmtSigned } from '../lib/weight';
 import { fmtDate } from '../lib/dates';
 import { classLabel } from '../lib/reference';
@@ -99,18 +99,33 @@ export function AthleteScreen({ id }: { id: string }) {
             {hist.map((e) => (
               <tr key={e.record.id}>
                 <td className="nowrap">
-                  <span className="long">{fmtDate(e.record.date, { weekday: true })}</span>
-                  <span className="short">{fmtDate(e.record.date)}</span>
+                  {e.indexInDay === e.countInDay ? (
+                    <>
+                      <span className="long">{fmtDate(e.record.date, { weekday: true })}</span>
+                      <span className="short">{fmtDate(e.record.date)}</span>
+                    </>
+                  ) : (
+                    <span className="muted">〃</span>
+                  )}
+                  {e.record.time && <small className="muted"> {e.record.time}</small>}
                 </td>
                 <td className="num strong">{fmtKg(e.record.weightKg)}</td>
                 <td className="num">
-                  {e.daily ? fmtSigned(e.daily.deltaKg) : '—'}
-                  {e.daily && e.daily.days > 1 && (
-                    <small className="gap">
-                      <span className="long"> {intervalLabel(e.daily)}</span>
-                      <span className="short"> /{e.daily.days}d</span>
-                    </small>
-                  )}
+                  {(() => {
+                    const c = readingChange(e);
+                    if (!c) return '—';
+                    return (
+                      <>
+                        {fmtSigned(c.deltaKg)}
+                        {(c.long !== 'vs yesterday' || c.gap) && (
+                          <small className={c.gap ? 'gap' : 'muted'}>
+                            <span className="long"> {c.long}</span>
+                            <span className="short"> {c.short}</span>
+                          </small>
+                        )}
+                      </>
+                    );
+                  })()}
                 </td>
                 <td className={`num strong cat-${e.status.toLowerCase()}`}>
                   {fmtSigned(e.categoryDeltaKg)}
@@ -124,8 +139,8 @@ export function AthleteScreen({ id }: { id: string }) {
                 <td className="actions">
                   <button
                     className="btn btn-sm"
-                    onClick={() => go(`weigh?athlete=${encodeURIComponent(athlete.id)}&date=${e.record.date}&return=history`)}
-                    data-testid={`edit-${e.record.date}`}
+                    onClick={() => go(`weigh?athlete=${encodeURIComponent(athlete.id)}&date=${e.record.date}&reading=${e.record.id}&return=history`)}
+                    data-testid={e.indexInDay === e.countInDay ? `edit-${e.record.date}` : `edit-${e.record.date}-${e.indexInDay}`}
                   >
                     <span className="long">Edit</span>
                     <span className="short" aria-label="Edit">✎</span>
@@ -145,12 +160,21 @@ export function AthleteScreen({ id }: { id: string }) {
           {hist.map((e) => (
             <div key={e.record.id} className={`tcard tcard-${e.status.toLowerCase()}`}>
               <div className="tcard-l1">
-                <span className="name">{fmtDate(e.record.date, { weekday: true })}</span>
+                <span className="name">
+                  {fmtDate(e.record.date, { weekday: true })}
+                  {e.record.time && <small className="muted"> {e.record.time}</small>}
+                </span>
                 <span className="strong">{fmtKg(e.record.weightKg)} kg</span>
                 <StatusBadge status={e.status} size="sm" />
               </div>
               <div className="tcard-l2">
-                <span>Δ {e.daily ? `${fmtSigned(e.daily.deltaKg)}${e.daily.days > 1 ? ` (${intervalLabel(e.daily)})` : ''}` : '—'}</span>
+                <span>
+                  Δ{' '}
+                  {(() => {
+                    const c = readingChange(e);
+                    return c ? `${fmtSigned(c.deltaKg)}${c.long !== 'vs yesterday' ? ` (${c.long})` : ''}` : '—';
+                  })()}
+                </span>
                 <span className={`strong cat-${e.status.toLowerCase()}`}>
                   Cat {fmtSigned(e.categoryDeltaKg)} / {fmtKg(e.record.weightClassKgAtTime)}
                 </span>
@@ -160,8 +184,8 @@ export function AthleteScreen({ id }: { id: string }) {
               <div className="tcard-actions">
                 <button
                   className="btn btn-sm"
-                  onClick={() => go(`weigh?athlete=${encodeURIComponent(athlete.id)}&date=${e.record.date}&return=history`)}
-                  data-testid={`edit-card-${e.record.date}`}
+                  onClick={() => go(`weigh?athlete=${encodeURIComponent(athlete.id)}&date=${e.record.date}&reading=${e.record.id}&return=history`)}
+                  data-testid={e.indexInDay === e.countInDay ? `edit-card-${e.record.date}` : `edit-card-${e.record.date}-${e.indexInDay}`}
                 >
                   Edit
                 </button>
@@ -196,7 +220,7 @@ export function AthleteScreen({ id }: { id: string }) {
           }
         >
           <p>
-            Delete the {fmtKg(toDelete.weightKg)} kg record of {fmtDate(toDelete.date, { weekday: true, year: true })} for {fullName(athlete)}? This
+            Delete the {fmtKg(toDelete.weightKg)} kg reading of {fmtDate(toDelete.date, { weekday: true, year: true })}{toDelete.time ? ` at ${toDelete.time}` : ''} for {fullName(athlete)}? This
             cannot be undone (export a backup first if unsure).
           </p>
         </Modal>

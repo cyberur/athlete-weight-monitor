@@ -220,14 +220,20 @@ def main():
             expect(page.get_by_test_id('progress')).to_have_text('4/10 weighed')
         s6()
 
-        @step('Existing record is shown as EDITING and corrected without duplication')
+        @step('Re-selecting a weighed athlete starts a NEW reading; tapping a reading corrects it without duplication')
         def s6b():
             pick(page, 'athlete-001')
+            expect(page.get_by_test_id('mode')).to_contain_text('NEW reading #2')
+            expect(page.get_by_test_id('readings')).to_contain_text('71.5')
+            page.get_by_test_id('reading-1').click()
             expect(page.get_by_test_id('mode')).to_contain_text('EDITING')
             expect(page.get_by_test_id('readout')).to_have_text('71.5')
             type_weight(page, '71.4'); page.get_by_test_id('save').click()
+            expect(page.get_by_test_id('readings').locator('.reading')).to_have_count(1)
+            expect(page.get_by_test_id('readings')).to_contain_text('71.4')
             expect(page.get_by_test_id('progress')).to_have_text('4/10 weighed')
-            pick(page, 'athlete-001'); type_weight(page, '71.5'); page.get_by_test_id('save').click()
+            page.get_by_test_id('reading-1').click(); type_weight(page, '71.5'); page.get_by_test_id('save').click()
+            expect(page.get_by_test_id('readings')).to_contain_text('71.5')
         s6b()
 
         @step('19 Mark unhealthy with a new reusable reason, then reuse it for another athlete')
@@ -478,10 +484,10 @@ def main():
                 page.get_by_test_id('export-csv').click()
             p = os.path.join(OUT, 'weighins.csv'); dl.value.save_as(p)
             txt = open(p, encoding='utf-8-sig', newline='').read().strip().split('\r\n')
-            assert txt[0].startswith('camp_id,camp_name,date,athlete_id'), txt[0]
+            assert txt[0].startswith('camp_id,camp_name,date,time,reading_of_day,athlete_id'), txt[0]
             assert len(txt) == 1 + 9, len(txt)
-            row = [l for l in txt if f',{TODAY.isoformat()},athlete-001,' in l][0]
-            assert f',{TODAY.isoformat()},athlete-001,Alex,Morgan,Senior,70.3,71.2,{YDAY},1,-0.8,0.9,RED,yes' in row, row
+            row = [l for l in txt if re.search(f',{TODAY.isoformat()},\\d\\d:\\d\\d,1/1,athlete-001,', l)][0]
+            assert re.search(f',{TODAY.isoformat()},\\d\\d:\\d\\d,1/1,athlete-001,Alex,Morgan,Senior,70.3,71.2,{YDAY},1,-0.8,-0.8,0.9,RED,yes', row), row
         scsv()
 
         @step('20-21 Close and reopen the app (offline, server still down) → records intact')
@@ -504,7 +510,7 @@ def main():
             assert f['name'].startswith('awm-backup_') and f['name'].endswith('.json'), f['name']
             open(backup_path, 'w').write(f['text'])
             b = json.load(open(backup_path))
-            assert b['format'] == 'athlete-weight-monitor-backup' and b['schemaVersion'] == 1
+            assert b['format'] == 'athlete-weight-monitor-backup' and b['schemaVersion'] == 2
             assert len(b['athletes']) == 10 and len(b['weighIns']) == 9, (len(b['athletes']), len(b['weighIns']))
             assert b['camp']['thresholds'] == {'redAboveKg': 0.5, 'yellowFromKg': 1, 'yellowEnabled': False}, b['camp']['thresholds']
             assert any(r['label'] == 'Dehydration' and r['useCount'] == 2 for r in b['healthReasons'])
@@ -564,6 +570,55 @@ def main():
             assert norm(a) == norm(b), 'restored data differs from original'
             ctx2.close()
         s23()
+
+        @step('Several readings per day: new round, extra readings, over-limit filter, Team ×N, history, reports by reading mode')
+        def smulti():
+            c4 = launch(pw, prof_a, offline=True)
+            p = c4.new_page()
+            p.goto(URL + '#/weigh')
+            expect(p.get_by_test_id('progress')).to_have_text('6/10 weighed')
+            # earlier readings in this run were stamped this minute; a round started in the same minute includes them
+            m = p.evaluate("new Date().getMinutes()")
+            p.wait_for_function(f"new Date().getMinutes() !== {m}", timeout=65000)
+            p.get_by_test_id('start-round').click(); p.get_by_test_id('confirm-round').click()
+            expect(p.get_by_test_id('progress')).to_contain_text('0/10 since')
+            pick(p, 'athlete-003')
+            expect(p.get_by_test_id('mode')).to_contain_text('NEW reading #2')
+            type_weight(p, '67.6')
+            expect(p.get_by_test_id('daily-delta')).to_have_text('−0.7 kg')
+            expect(p.locator('.delta-s', has_text='vs ')).to_be_visible()
+            p.get_by_test_id('save').click()
+            expect(p.get_by_test_id('progress')).to_contain_text('1/10 since')
+            pick(p, 'athlete-003'); type_weight(p, '67.2'); p.get_by_test_id('save').click()
+            pick(p, 'athlete-003')
+            expect(p.get_by_test_id('readings').locator('.reading')).to_have_count(3)
+            p.get_by_test_id('filter-over').click()
+            side = p.locator('.weigh-side')
+            expect(side.get_by_test_id('pick-athlete-003')).to_contain_text('×3')
+            expect(side.get_by_test_id('pick-athlete-003')).to_contain_text(re.compile('just now|min ago'))
+            expect(side.get_by_test_id('pick-athlete-008')).to_have_count(0)  # GREEN, not over
+            p.screenshot(path=f'{SHOTS}/ipad-landscape-cut.png')
+            p.get_by_test_id('filter-over').click()
+            p.get_by_test_id('tab-team').click()
+            expect(p.get_by_test_id('row-athlete-003')).to_contain_text('67.2')
+            expect(p.get_by_test_id('row-athlete-003')).to_contain_text('×3')
+            p.goto(URL + '#/athlete/athlete-003')
+            expect(p.get_by_test_id('history-table').locator('tbody tr')).to_have_count(4)
+            expect(p.get_by_test_id('chart-point')).to_have_count(4)
+            p.goto(URL + '#/reports'); p.get_by_test_id('rtype-weight').click()
+            p.get_by_test_id('scope-all').click(); p.get_by_test_id('period-day').click()
+            doc = p.get_by_test_id('report-doc')
+            expect(doc).to_contain_text('67.6'); expect(doc).to_contain_text('vs ')
+            p.get_by_test_id('r-readings').select_option('first')
+            expect(doc).not_to_contain_text('67.6'); expect(doc).to_contain_text('68.3')
+            p.get_by_test_id('r-readings').select_option('last')
+            expect(doc).to_contain_text('67.2'); expect(doc).not_to_contain_text('68.3')
+            p.get_by_test_id('r-readings').select_option('all')
+            p.goto(URL + '#/weigh')
+            p.get_by_test_id('undo-round').click()
+            expect(p.get_by_test_id('progress')).to_have_text('6/10 weighed')
+            c4.close()
+        smulti()
 
         @step('Responsive layouts: iPhone & iPad mini, portrait & landscape — no horizontal overflow, large keypad')
         def sresp():

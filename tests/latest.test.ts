@@ -89,6 +89,6 @@ describe('latest status report', () => {
     expect(t).toContain('1. D / Younis Alkhoori / 37.0 — no data');
     const c = latestCsv(r).replace('﻿', '').trim().split('\r\n');
     expect(c).toHaveLength(1 + 5);
-    expect(c.join('\n')).toContain('2026-12-04,Senior,s2,Butti,Alameri,Senior,65.8,2026-12-02,2,66.5,,,0.7,GREEN,no,Fever,rest day');
+    expect(c.join('\n')).toContain('2026-12-04,Senior,s2,Butti,Alameri,Senior,65.8,2026-12-02,,2,66.5,,,,0.7,GREEN,no,Fever,rest day');
   });
 });

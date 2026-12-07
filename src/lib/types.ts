@@ -1,8 +1,10 @@
 import type { Thresholds } from './weight';
 
-export const DB_SCHEMA_VERSION = 1;
+export const DB_SCHEMA_VERSION = 2;
 export const BACKUP_FORMAT = 'athlete-weight-monitor-backup';
-export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_SCHEMA_VERSION = 2;
+/** Backup versions this app can restore. v1 = one reading per athlete per day. */
+export const BACKUP_READABLE_VERSIONS = [1, 2];
 export const ROSTER_SCHEMA_VERSION = 1;
 
 export interface Camp {
@@ -11,6 +13,8 @@ export interface Camp {
   startDate?: string; // YYYY-MM-DD
   endDate?: string;
   thresholds: Thresholds;
+  /** Start times ('HH:MM') of extra weigh-in rounds, per date. A date without rounds is one whole-day round. */
+  rounds?: Record<string, string[]>;
   createdAt: string; // ISO timestamp
   updatedAt: string;
 }
@@ -36,6 +40,8 @@ export interface WeighIn {
   campId: string;
   athleteId: string;
   date: string; // camp-local calendar day YYYY-MM-DD
+  /** Local time of the reading 'HH:MM'. Absent on records made before multiple readings per day existed. */
+  time?: string;
   weightKg: number;
   healthy: boolean;
   healthReasonId?: string | null;

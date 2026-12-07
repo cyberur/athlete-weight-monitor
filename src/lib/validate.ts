@@ -2,6 +2,7 @@ import { isIsoDate } from './dates';
 import {
   BACKUP_FORMAT,
   BACKUP_SCHEMA_VERSION,
+  BACKUP_READABLE_VERSIONS,
   ROSTER_SCHEMA_VERSION,
   type Athlete,
   type Camp,
@@ -190,8 +191,8 @@ export function parseBackup(text: string): BackupParseResult {
       return { ok: false, errors: ['This looks like a roster file, not a backup. Use Roster → Import roster instead.'] };
     return { ok: false, errors: [`Not a backup file (format must be "${BACKUP_FORMAT}")`] };
   }
-  if (d.schemaVersion !== BACKUP_SCHEMA_VERSION)
-    return { ok: false, errors: [`Incompatible backup schemaVersion ${JSON.stringify(d.schemaVersion)} (this app reads ${BACKUP_SCHEMA_VERSION})`] };
+  if (!BACKUP_READABLE_VERSIONS.includes(d.schemaVersion as number))
+    return { ok: false, errors: [`Incompatible backup schemaVersion ${JSON.stringify(d.schemaVersion)} (this app reads ${BACKUP_READABLE_VERSIONS.join(', ')}; current ${BACKUP_SCHEMA_VERSION})`] };
 
   const camp = d.camp;
   if (!isObj(camp) || !nonEmpty(camp.id) || typeof camp.name !== 'string') fail('camp: missing id or name');
@@ -204,6 +205,12 @@ export function parseBackup(text: string): BackupParseResult {
       if (te) fail(`camp.thresholds: ${te}`);
     }
     for (const k of ['startDate', 'endDate']) if (camp[k] != null && camp[k] !== '' && !isIsoDate(camp[k])) fail(`camp.${k} invalid date`);
+    if (camp.rounds !== undefined) {
+      if (!isObj(camp.rounds)) fail('camp.rounds invalid');
+      else
+        for (const [dt, list] of Object.entries(camp.rounds))
+          if (!isIsoDate(dt) || !Array.isArray(list) || list.some((x) => typeof x !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(x))) fail(`camp.rounds[${dt}] invalid`);
+    }
   }
   const campId = isObj(camp) ? camp.id : undefined;
 
@@ -237,7 +244,6 @@ export function parseBackup(text: string): BackupParseResult {
 
   const weighIns = d.weighIns as unknown[];
   const wIds = new Set<string>();
-  const dayKeys = new Set<string>();
   weighIns.forEach((w, i) => {
     if (!isObj(w)) return fail(`weighIns[${i}] not an object`);
     if (!nonEmpty(w.id)) return fail(`weighIns[${i}] missing id`);
@@ -250,11 +256,9 @@ export function parseBackup(text: string): BackupParseResult {
     if (typeof w.healthy !== 'boolean') fail(`weighIns[${i}] healthy must be boolean`);
     if (w.healthReasonId != null && !reasonIds.has(w.healthReasonId as string)) fail(`weighIns[${i}] references unknown health reason`);
     if (!isNum(w.weightClassKgAtTime)) fail(`weighIns[${i}] weightClassKgAtTime invalid`);
-    const key = `${String(w.athleteId)}|${String(w.date)}`;
-    if (dayKeys.has(key)) fail(`weighIns[${i}] second record for same athlete and day`);
-    dayKeys.add(key);
+    if (w.time !== undefined && (typeof w.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(w.time))) fail(`weighIns[${i}] invalid time`);
   });
 
   if (errors.length) return { ok: false, errors };
-  return { ok: true, errors: [], backup: d as unknown as BackupFile };
+  return { ok: true, errors: [], backup: { ...(d as unknown as BackupFile), schemaVersion: BACKUP_SCHEMA_VERSION } };
 }

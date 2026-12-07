@@ -11,7 +11,7 @@ An offline-first Progressive Web App (PWA) for daily weigh-ins during an MMA tra
 ```bash
 npm install          # Node 18+ (tested on Node 22)
 npm run dev          # development server (no service worker)
-npm test             # 63 unit/integration tests
+npm test             # unit/integration tests (86)
 npm run build        # type-check + production build → dist/
 npm run preview      # serve dist/ at http://localhost:4173 (service worker active)
 ```
@@ -52,7 +52,7 @@ Then on each device:
 
 ### Rules the app applies
 
-- **One record per athlete per calendar day** (device local time). If a record already exists, selecting the athlete loads it and shows **EDITING**, and saving corrects it rather than creating a duplicate. A new entry shows **NEW**.
+- **Several readings per athlete per day**, each with its time (see below). Correcting a reading means tapping it and saving; nothing is overwritten by a new weigh-in.
 - **Save & Next** moves to the next athlete in name order who has no record yet for that date.
 - **Weights must be 20–300 kg.** Anything below 20 kg is rejected in the UI and in the database layer. The keypad allows at most one decimal point and 2 decimals (0.01 kg resolution; 0.1 kg is the normal entry).
 - **Daily Δ** = current weight − the athlete's most recent earlier recorded weight. With no earlier record it shows "—". If the earlier record is more than one day back, the interval is shown ("over 3 days", "/3d") so a multi-day change is never presented as a one-day change.
@@ -82,6 +82,28 @@ The status comes from the category delta *d*:
 - Starter vocabulary: Respiratory infection, Gastrointestinal illness, Injury, Fever, Other.
 - Notes are free text and independent of the health reason.
 - The app does no diagnosis and makes no recommendations.
+
+### Several readings per day (weight cut)
+
+- **Every save adds a new reading** with its time, and nothing is overwritten. If you select an athlete who is already weighed today, a new reading (#2, #3…) starts automatically.
+- **To correct a reading**, tap it in the readings row above the keypad (e.g. `18:30 62.1`) and save. "+ New reading" returns to entering a new one.
+- **Start new round** (e.g. the 18:30 sorting weigh-in of everyone):
+  - "x/25 since 18:30" and "Pending" count only readings from that time.
+  - "undo round" removes the round mark; readings are kept.
+  - Thresholds are not changed automatically.
+- **Over limit** (in the athlete list) shows only athletes whose latest reading today is RED or YELLOW, with weight, Δ and "N min ago". Save & Next cycles through that group.
+- **Which reading is used where:**
+  - Current status (Team, Latest status, weigh-in screen) = the **last** reading.
+  - The day-to-day trend (Daily Δ) = **first** reading of the day vs first reading of the previous day.
+  - Later readings show the change vs the previous reading ("vs 18:30").
+- **Reports:**
+  - Weight report → **Readings**: all / first of day / last of day.
+  - History and chart show every reading on a true time axis.
+  - CSV has `time` and `reading_of_day` columns.
+- **Compatibility:**
+  - Records from before this version have no time and count as the first reading of their day.
+  - Database v1 → v2 migration only drops the "one record per day" constraint, so no data is changed.
+  - Backups are now `schemaVersion 2`; older (v1) backups still restore.
 
 ## 4. Roster import format (schema v1)
 
